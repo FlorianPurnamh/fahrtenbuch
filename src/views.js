@@ -1,0 +1,469 @@
+'use strict';
+const {
+  html, raw, fmtEur, fmtKm, fmtDate, monthLabel, shiftMonth, centsToInput, todayISO,
+} = require('./util');
+
+const APP_NAME = process.env.APP_NAME || 'Fahrtenbuch';
+
+// schlichte Strich-Symbole (SVG), passen sich der Textfarbe an
+const ICONS = {
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
+  swap: '<path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/>',
+  left: '<path d="M15 5l-7 7 7 7"/>',
+  right: '<path d="M9 5l7 7-7 7"/>',
+  check: '<path d="M5 12l5 5 9-10"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  clip: '<path d="M20 11.5l-8 8a5 5 0 01-7-7l8.5-8.5a3.3 3.3 0 014.7 4.7L9.7 17.2a1.7 1.7 0 01-2.4-2.4L15 7"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+};
+const icon = (name) => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`);
+
+const MESSAGES = {
+  saved: 'Fahrt gespeichert.',
+  updated: 'Fahrt aktualisiert.',
+  deleted: 'Fahrt gelöscht.',
+  pw: 'Passwort geändert.',
+  usercreated: 'Mitarbeiter angelegt.',
+  userupdated: 'Mitarbeiter aktualisiert.',
+  pwreset: 'Passwort zurückgesetzt.',
+  settings: 'Einstellungen gespeichert.',
+};
+
+// ---------- Grundgerüst ----------
+function layout({ title, user, active, body, wide = false }) {
+  const nav = user ? html`
+    <nav class="tabbar">
+      <a href="/" class="${active === 'trips' ? 'on' : ''}">${icon('list')}Fahrten</a>
+      <a href="/trips/new" class="add ${active === 'new' ? 'on' : ''}"><span class="plus">${icon('plus')}</span>Neu</a>
+      ${user.isHR ? html`<a href="/hr" class="${active === 'hr' ? 'on' : ''}">${icon('table')}HR</a>` : ''}
+      <a href="/account" class="${active === 'account' ? 'on' : ''}">${icon('user')}Konto</a>
+    </nav>` : '';
+
+  return html`<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="${APP_NAME}">
+  <title>${title} · ${APP_NAME}</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body class="${user ? 'with-nav' : ''} ${wide ? 'wide' : ''}">
+  ${user ? html`<header class="topbar"><a class="brand" href="/"><img src="/logo.png" alt="purnamh"><span>${APP_NAME}</span></a><span class="who">${user.name}</span></header>` : ''}
+  <main>${body}</main>
+  ${nav}
+</body>
+</html>`.toString();
+}
+
+const flash = (code) => (code && MESSAGES[code] ? html`<div class="flash ok" role="status">${icon('check')}<span>${MESSAGES[code]}</span></div>` : '');
+const errorBox = (msg) => (msg ? html`<div class="flash err" role="alert">${icon('alert')}<span>${msg}</span></div>` : '');
+const csrfField = (token) => html`<input type="hidden" name="_csrf" value="${token}">`;
+
+// ---------- Anmeldung ----------
+function loginPage({ error, email = '', registration }) {
+  return layout({
+    title: 'Anmelden',
+    body: html`
+      <div class="auth">
+        <img class="logo" src="/logo.png" alt="purnamh società benefit">
+        <h1>${APP_NAME}</h1>
+        <p class="muted">Bitte melde dich mit deinem Mitarbeiter-Konto an.</p>
+        ${errorBox(error)}
+        <form method="post" action="/login" class="card">
+          <label>E-Mail
+            <input type="email" name="email" value="${email}" autocomplete="username" required autofocus>
+          </label>
+          <label>Passwort
+            <input type="password" name="password" autocomplete="current-password" required>
+          </label>
+          <button class="btn primary block">Anmelden</button>
+        </form>
+        ${registration ? html`<p class="center"><a href="/register">Noch kein Konto? Registrieren</a></p>` : html`<p class="center muted small">Noch kein Konto? Bitte bei HR melden.</p>`}
+      </div>`,
+  });
+}
+
+function setupPage({ error, values = {} }) {
+  return layout({
+    title: 'Einrichtung',
+    body: html`
+      <div class="auth">
+        <img class="logo" src="/logo.png" alt="purnamh società benefit">
+        <h1>Ersteinrichtung</h1>
+        <p class="muted">Lege den ersten HR-Account an. Damit kannst du danach Mitarbeiter anlegen und Daten exportieren.</p>
+        ${errorBox(error)}
+        <form method="post" action="/setup" class="card">
+          <label>Name <input name="name" value="${values.name || ''}" required autocomplete="name"></label>
+          <label>E-Mail <input type="email" name="email" value="${values.email || ''}" required autocomplete="username"></label>
+          <label>Passwort <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+          <button class="btn primary block">HR-Account anlegen</button>
+        </form>
+      </div>`,
+  });
+}
+
+function registerPage({ error, values = {} }) {
+  return layout({
+    title: 'Registrieren',
+    body: html`
+      <div class="auth">
+        <img class="logo" src="/logo.png" alt="purnamh società benefit">
+        <h1>Registrieren</h1>
+        <p class="muted">Den Firmencode bekommst du von HR.</p>
+        ${errorBox(error)}
+        <form method="post" action="/register" class="card">
+          <label>Vor- und Nachname <input name="name" value="${values.name || ''}" required autocomplete="name"></label>
+          <label>Dienstliche E-Mail <input type="email" name="email" value="${values.email || ''}" required autocomplete="username"></label>
+          <label>Passwort <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+          <label>Firmencode <input name="code" value="${values.code || ''}" required autocomplete="off"></label>
+          <button class="btn primary block">Konto erstellen</button>
+        </form>
+        <p class="center"><a href="/login">Zurück zur Anmeldung</a></p>
+      </div>`,
+  });
+}
+
+// ---------- Mitarbeiter: Fahrtenliste ----------
+function costLine(t) {
+  const parts = [];
+  if (t.toll_cents) parts.push(`Maut ${fmtEur(t.toll_cents)}`);
+  if (t.parking_cents) parts.push(`Parken ${fmtEur(t.parking_cents)}`);
+  if (t.other_cents) parts.push(`${t.other_note || 'Sonstiges'} ${fmtEur(t.other_cents)}`);
+  return parts.join(' · ');
+}
+
+function totalsCard(totals, rate) {
+  const kmCents = Math.round(totals.km * rate * 100);
+  const extra = totals.toll + totals.parking + totals.other;
+  return html`
+    <div class="totals">
+      <div><span class="label">Fahrten</span><strong>${totals.count}</strong></div>
+      <div><span class="label">Kilometer</span><strong>${fmtKm(totals.km)}</strong></div>
+      <div><span class="label">Zusatzkosten</span><strong>${fmtEur(extra)}</strong></div>
+      <div class="dark"><span class="label">Gesamt*</span><strong>${fmtEur(kmCents + extra)}</strong></div>
+    </div>
+    <p class="muted small">* inkl. Kilometerpauschale ${fmtEur(Math.round(rate * 100))}/km</p>`;
+}
+
+function tripsPage({ user, month, trips, totals, rate, msg }) {
+  const isCurrent = month === todayISO().slice(0, 7);
+  return layout({
+    title: 'Meine Fahrten',
+    user,
+    active: 'trips',
+    body: html`
+      ${flash(msg)}
+      <div class="monthnav">
+        <a class="btn icon" href="/?month=${shiftMonth(month, -1)}" aria-label="Vormonat">${icon('left')}</a>
+        <h1>${monthLabel(month)}</h1>
+        ${isCurrent ? html`<span class="btn icon disabled">${icon('right')}</span>` : html`<a class="btn icon" href="/?month=${shiftMonth(month, 1)}" aria-label="Nächster Monat">${icon('right')}</a>`}
+      </div>
+      ${totalsCard(totals, rate)}
+      ${trips.length === 0
+        ? html`<div class="empty card"><p>Noch keine Fahrten in diesem Monat.</p><a class="btn primary" href="/trips/new">${icon('plus')} Fahrt eintragen</a></div>`
+        : html`<ul class="trips">${trips.map((t) => html`
+            <li>
+              <a class="trip card" href="/trips/${t.id}/edit">
+                <div class="trip-top"><span class="date">${fmtDate(t.date, true)}</span><span class="km">${fmtKm(t.km)}</span></div>
+                <div class="route">${t.start_place} <span class="arrow">→</span> ${t.destination}</div>
+                <div class="reason">${t.reason}</div>
+                ${costLine(t) || t.receipt_count ? html`<div class="costs">${costLine(t) ? html`<span>${costLine(t)}</span>` : ''}${t.receipt_count ? html`<span class="clip">${icon('clip')}${t.receipt_count} ${t.receipt_count === 1 ? 'Beleg' : 'Belege'}</span>` : ''}</div>` : ''}
+              </a>
+            </li>`)}
+          </ul>`}
+      <a class="fab" href="/trips/new" aria-label="Neue Fahrt">${icon('plus')}</a>`,
+  });
+}
+
+// ---------- Mitarbeiter: Fahrt erfassen / bearbeiten ----------
+function tripFormPage({ user, csrf, trip, error, locations, isEdit, receipts = [] }) {
+  const v = trip || {};
+  return layout({
+    title: isEdit ? 'Fahrt bearbeiten' : 'Neue Fahrt',
+    user,
+    active: isEdit ? 'trips' : 'new',
+    body: html`
+      <h1>${isEdit ? 'Fahrt bearbeiten' : 'Neue Fahrt'}</h1>
+      ${errorBox(error)}
+      <form method="post" action="${isEdit ? `/trips/${v.id}` : '/trips'}" class="card form" enctype="multipart/form-data">
+        ${csrfField(csrf)}
+        <label>Datum
+          <input type="date" name="date" value="${v.date || todayISO()}" max="${todayISO()}" required>
+        </label>
+        <div class="route-fields">
+          <label>Von
+            <input name="start_place" value="${v.start_place || ''}" list="places" placeholder="z. B. Zentrallager Lana" required maxlength="200" autocomplete="off">
+          </label>
+          <button type="button" class="swap" data-swap aria-label="Von und Nach tauschen" title="Tauschen">${icon('swap')}</button>
+          <label>Nach
+            <input name="destination" value="${v.destination || ''}" list="places" placeholder="z. B. Naturalia Bozen" required maxlength="200" autocomplete="off">
+          </label>
+        </div>
+        <datalist id="places">${locations.map((l) => html`<option value="${l}">`)}</datalist>
+        <label>Grund der Fahrt
+          <input name="reason" value="${v.reason || ''}" placeholder="z. B. Warenlieferung, Schulung …" required maxlength="500">
+        </label>
+        <label>Gefahrene Kilometer
+          <div class="suffix"><input name="km" value="${v.kmInput ?? (v.km != null ? String(v.km).replace('.', ',') : '')}" inputmode="decimal" placeholder="0" required autocomplete="off"><span>km</span></div>
+          <small class="muted">Gesamtstrecke – bei Hin- und Rückfahrt bitte beides addieren.</small>
+        </label>
+
+        <fieldset>
+          <legend>Zusätzliche Kosten <span class="muted small">(optional)</span></legend>
+          <div class="grid2">
+            <label>Maut
+              <div class="suffix"><input name="toll" value="${v.tollInput ?? centsToInput(v.toll_cents)}" inputmode="decimal" placeholder="0,00" autocomplete="off"><span>€</span></div>
+            </label>
+            <label>Parken
+              <div class="suffix"><input name="parking" value="${v.parkingInput ?? centsToInput(v.parking_cents)}" inputmode="decimal" placeholder="0,00" autocomplete="off"><span>€</span></div>
+            </label>
+          </div>
+          <div class="grid2">
+            <label>Sonstiges
+              <div class="suffix"><input name="other" value="${v.otherInput ?? centsToInput(v.other_cents)}" inputmode="decimal" placeholder="0,00" autocomplete="off"><span>€</span></div>
+            </label>
+            <label>Wofür?
+              <input name="other_note" value="${v.other_note || ''}" placeholder="z. B. Brennermaut A" maxlength="200">
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Belege <span class="muted small">(optional, z. B. Maut- oder Parkticket)</span></legend>
+          ${receipts.length ? html`<div class="receipts">${receipts.map((r) => html`
+            <div class="receipt" data-receipt>
+              <a href="/belege/${r.id}" target="_blank" rel="noopener"><img src="/belege/${r.id}" alt="Beleg" loading="lazy"></a>
+              <label class="rm"><input type="checkbox" name="remove_receipt" value="${r.id}" data-remove> entfernen</label>
+            </div>`)}</div>` : ''}
+          <label class="upload">
+            ${icon('camera')} Beleg fotografieren oder auswählen
+            <input type="file" name="belege" accept="image/*" multiple data-receipt-input>
+          </label>
+          <div class="upload-status" data-upload-status></div>
+          <div class="receipts" data-receipt-preview></div>
+        </fieldset>
+
+        <button class="btn primary block big">Speichern</button>
+        <a class="btn block ghost" href="/">Abbrechen</a>
+      </form>
+      ${isEdit ? html`
+        <form method="post" action="/trips/${v.id}/delete" data-confirm="Diese Fahrt wirklich löschen?" class="center">
+          ${csrfField(csrf)}
+          <button class="btn danger-link">Fahrt löschen</button>
+        </form>` : ''}`,
+  });
+}
+
+// ---------- Konto ----------
+function accountPage({ user, csrf, msg, error }) {
+  return layout({
+    title: 'Konto',
+    user,
+    active: 'account',
+    body: html`
+      <h1>Mein Konto</h1>
+      ${flash(msg)}${errorBox(error)}
+      <div class="card">
+        <p><strong>${user.name}</strong><br><span class="muted">${user.email}</span></p>
+        <p class="muted small">Rolle: ${user.isHR ? 'HR / Administrator' : 'Mitarbeiter'}</p>
+      </div>
+      <h2>Passwort ändern</h2>
+      <form method="post" action="/account/password" class="card form">
+        ${csrfField(csrf)}
+        <label>Aktuelles Passwort <input type="password" name="current" required autocomplete="current-password"></label>
+        <label>Neues Passwort <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+        <button class="btn primary block">Passwort ändern</button>
+      </form>
+      <form method="post" action="/logout" class="center">
+        ${csrfField(csrf)}
+        <button class="btn block ghost">Abmelden</button>
+      </form>`,
+  });
+}
+
+// ---------- HR ----------
+function hrTabs(active) {
+  return html`
+    <div class="subtabs">
+      <a href="/hr" class="${active === 'trips' ? 'on' : ''}">Fahrten &amp; Export</a>
+      <a href="/hr/users" class="${active === 'users' ? 'on' : ''}">Mitarbeiter</a>
+      <a href="/hr/settings" class="${active === 'settings' ? 'on' : ''}">Einstellungen</a>
+    </div>`;
+}
+
+function hrTripsPage({ user, filters, users, trips, totals, rate, limited }) {
+  const qs = new URLSearchParams({ from: filters.from, to: filters.to, ...(filters.userId ? { user: filters.userId } : {}) });
+  return layout({
+    title: 'HR – Fahrten',
+    user,
+    active: 'hr',
+    wide: true,
+    body: html`
+      ${hrTabs('trips')}
+      <h1>Alle Fahrten</h1>
+      <form method="get" action="/hr" class="card filters">
+        <label>Von <input type="date" name="from" value="${filters.from}" required></label>
+        <label>Bis <input type="date" name="to" value="${filters.to}" required></label>
+        <label>Mitarbeiter
+          <select name="user">
+            <option value="">Alle</option>
+            ${users.map((u) => html`<option value="${u.id}" ${String(u.id) === String(filters.userId) ? 'selected' : ''}>${u.name}${u.active ? '' : ' (inaktiv)'}</option>`)}
+          </select>
+        </label>
+        <div class="filter-actions">
+          <button class="btn">Anzeigen</button>
+          <a class="btn primary" href="/hr/export.xlsx?${qs.toString()}">${icon('download')} Excel-Export</a>
+          <a class="btn" href="/hr/belege.zip?${qs.toString()}">${icon('clip')} Belege (ZIP)</a>
+        </div>
+        <div class="quick">
+          Schnellauswahl:
+          ${filters.presets.map((p) => html`<a href="/hr?${new URLSearchParams({ from: p.from, to: p.to, ...(filters.userId ? { user: filters.userId } : {}) })}">${p.label}</a>`)}
+        </div>
+      </form>
+      ${totalsCard(totals, rate)}
+      ${limited ? html`<p class="muted small">Es werden die ersten ${trips.length} Fahrten angezeigt – der Excel-Export enthält alle.</p>` : ''}
+      ${trips.length === 0 ? html`<div class="card empty"><p>Keine Fahrten im gewählten Zeitraum.</p></div>` : html`
+      <div class="table-wrap card">
+        <table>
+          <thead><tr>
+            <th>Datum</th><th>Mitarbeiter</th><th>Von</th><th>Nach</th><th>Grund</th>
+            <th class="r">km</th><th class="r">Maut</th><th class="r">Parken</th><th class="r">Sonstiges</th><th class="r">Gesamt</th><th>Belege</th>
+          </tr></thead>
+          <tbody>
+            ${trips.map((t) => html`<tr>
+              <td class="nowrap">${fmtDate(t.date)}</td>
+              <td>${t.user_name}</td>
+              <td>${t.start_place}</td>
+              <td>${t.destination}</td>
+              <td>${t.reason}</td>
+              <td class="r nowrap">${fmtKm(t.km)}</td>
+              <td class="r nowrap">${t.toll_cents ? fmtEur(t.toll_cents) : '–'}</td>
+              <td class="r nowrap">${t.parking_cents ? fmtEur(t.parking_cents) : '–'}</td>
+              <td class="r nowrap" title="${t.other_note}">${t.other_cents ? fmtEur(t.other_cents) : '–'}</td>
+              <td class="r nowrap"><strong>${fmtEur(Math.round(t.km * rate * 100) + t.toll_cents + t.parking_cents + t.other_cents)}</strong></td>
+              <td class="nowrap">${(t.receipt_ids || []).map((id, i) => html`<a class="clip" href="/belege/${id}" target="_blank" rel="noopener">${icon('clip')}${i + 1}</a> `)}</td>
+            </tr>`)}
+          </tbody>
+        </table>
+      </div>`}`,
+  });
+}
+
+function hrUsersPage({ user, csrf, users, msg, error, values = {} }) {
+  return layout({
+    title: 'HR – Mitarbeiter',
+    user,
+    active: 'hr',
+    wide: true,
+    body: html`
+      ${hrTabs('users')}
+      <h1>Mitarbeiter</h1>
+      ${flash(msg)}${errorBox(error)}
+      <details class="card" ${error ? 'open' : ''}>
+        <summary><strong>＋ Neuen Mitarbeiter anlegen</strong></summary>
+        <form method="post" action="/hr/users" class="form">
+          ${csrfField(csrf)}
+          <div class="grid2">
+            <label>Name <input name="name" value="${values.name || ''}" required></label>
+            <label>E-Mail <input type="email" name="email" value="${values.email || ''}" required></label>
+          </div>
+          <div class="grid2">
+            <label>Start-Passwort <input name="password" required minlength="8" autocomplete="off" placeholder="mind. 8 Zeichen"></label>
+            <label>Rolle
+              <select name="role">
+                <option value="employee">Mitarbeiter</option>
+                <option value="hr" ${values.role === 'hr' ? 'selected' : ''}>HR / Administrator</option>
+              </select>
+            </label>
+          </div>
+          <button class="btn primary">Anlegen</button>
+          <p class="muted small">Gib dem Mitarbeiter E-Mail und Start-Passwort weiter – er kann das Passwort danach unter „Konto“ selbst ändern.</p>
+        </form>
+      </details>
+
+      <div class="userlist">
+        ${users.map((u) => html`
+          <div class="card user ${u.active ? '' : 'inactive'}">
+            <div class="user-head">
+              <div><strong>${u.name}</strong> ${u.role === 'hr' ? html`<span class="badge">HR</span>` : ''} ${u.active ? '' : html`<span class="badge grey">inaktiv</span>`}<br>
+                <span class="muted small">${u.email} · ${u.trip_count} Fahrten</span></div>
+            </div>
+            <details>
+              <summary class="small">Bearbeiten</summary>
+              <form method="post" action="/hr/users/${u.id}" class="form">
+                ${csrfField(csrf)}
+                <div class="grid2">
+                  <label>Name <input name="name" value="${u.name}" required></label>
+                  <label>E-Mail <input type="email" name="email" value="${u.email}" required></label>
+                </div>
+                <div class="grid2">
+                  <label>Rolle
+                    <select name="role">
+                      <option value="employee" ${u.role === 'employee' ? 'selected' : ''}>Mitarbeiter</option>
+                      <option value="hr" ${u.role === 'hr' ? 'selected' : ''}>HR / Administrator</option>
+                    </select>
+                  </label>
+                  <label>Status
+                    <select name="active">
+                      <option value="1" ${u.active ? 'selected' : ''}>aktiv</option>
+                      <option value="0" ${u.active ? '' : 'selected'}>deaktiviert (kein Login)</option>
+                    </select>
+                  </label>
+                </div>
+                <label>Neues Passwort setzen <input name="password" minlength="8" autocomplete="off" placeholder="leer lassen = unverändert"></label>
+                <button class="btn primary">Speichern</button>
+              </form>
+            </details>
+          </div>`)}
+      </div>`,
+  });
+}
+
+function hrSettingsPage({ user, csrf, rate, msg, error, registration, storage }) {
+  return layout({
+    title: 'HR – Einstellungen',
+    user,
+    active: 'hr',
+    wide: true,
+    body: html`
+      ${hrTabs('settings')}
+      <h1>Einstellungen</h1>
+      ${flash(msg)}${errorBox(error)}
+      <form method="post" action="/hr/settings" class="card form narrow">
+        ${csrfField(csrf)}
+        <label>Kilometerpauschale
+          <div class="suffix"><input name="km_rate" value="${rate.toFixed(2).replace('.', ',')}" inputmode="decimal" required><span>€/km</span></div>
+          <small class="muted">Wird für die Berechnung der Fahrtkosten in Übersicht und Excel-Export verwendet (gilt für alle Fahrten).</small>
+        </label>
+        <button class="btn primary">Speichern</button>
+      </form>
+      <div class="card narrow">
+        <strong>Speicherplatz Belege</strong>
+        <div class="meter"><div style="width:${Math.min(100, (storage.bytes / storage.limitBytes) * 100).toFixed(1)}%"></div></div>
+        <p class="small muted">${storage.count} Belege · ${(storage.bytes / 1048576).toFixed(1).replace('.', ',')} MB von ${(storage.limitBytes / 1073741824).toFixed(1).replace('.', ',')} GB (Richtwert, siehe STORAGE_LIMIT_GB).<br>
+        Fotos werden beim Hochladen auf ca. 1600 px verkleinert (meist 150–400 KB pro Beleg).</p>
+      </div>
+      <div class="card narrow">
+        <strong>Selbst-Registrierung</strong>
+        <p class="small muted">${registration
+          ? 'Aktiv: Mitarbeiter können sich mit dem Firmencode selbst registrieren (Umgebungsvariable REGISTRATION_CODE).'
+          : 'Deaktiviert: Konten werden nur durch HR angelegt. Zum Aktivieren die Umgebungsvariable REGISTRATION_CODE setzen.'}</p>
+      </div>`,
+  });
+}
+
+module.exports = {
+  loginPage, setupPage, registerPage, tripsPage, tripFormPage, accountPage,
+  hrTripsPage, hrUsersPage, hrSettingsPage,
+};

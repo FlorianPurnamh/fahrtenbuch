@@ -1,0 +1,14 @@
+services:
+  fahrtenbuch:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/data
+    environment:
+      # Firmencode für Selbst-Registrierung – leer lassen = nur HR legt Konten an
+      REGISTRATION_CODE: ""
+      # Hinter einem HTTPS-Reverse-Proxy (Caddy, nginx, Traefik …) beides aktivieren:
+      TRUST_PROXY: "1"
+      COOKIE_SECURE: "true"
