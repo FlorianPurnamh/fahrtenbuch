@@ -44,7 +44,7 @@ const MESSAGES = {
 };
 
 // ---------- Grundgerüst ----------
-function layout({ title, user, active, body, wide = false }) {
+function layout({ title, user, active, body, wide = false, page = '' }) {
   const nav = user ? html`
     <nav class="tabbar">
       <a href="/" class="${active === 'trips' ? 'on' : ''}">${icon('list')}Fahrten</a>
@@ -68,7 +68,7 @@ function layout({ title, user, active, body, wide = false }) {
   <link rel="stylesheet" href="${CSS_URL}">
   <script src="${JS_URL}" defer></script>
 </head>
-<body class="${user ? 'with-nav' : ''} ${wide ? 'wide' : ''}">
+<body class="${user ? 'with-nav' : ''} ${wide ? 'wide' : ''} ${page}">
   ${user ? html`<header class="topbar"><a class="brand" href="/"><img src="/logo.png" alt="purnamh"><span>${APP_NAME}</span></a><span class="who">${user.name}</span></header>` : ''}
   <main>${body}</main>
   ${nav}
@@ -174,37 +174,55 @@ function totalsCard(totals, rate) {
 
 function tripsPage({ user, month, trips, totals, rate, msg }) {
   const isCurrent = month === todayISO().slice(0, 7);
+  const monthName = monthLabel(month).split(' ')[0];
+  const kmCents = Math.round(totals.km * rate * 100);
+  const extra = totals.toll + totals.parking + totals.other;
   return layout({
     title: 'Meine Fahrten',
     user,
     active: 'trips',
+    page: 'grouped',
     body: html`
       ${flash(msg)}
-      <div class="monthnav">
-        <a class="btn icon" href="/?month=${shiftMonth(month, -1)}" aria-label="Vormonat">${icon('left')}</a>
-        <h1>${monthLabel(month).split(' ')[0]} <span>${month.slice(0, 4)}</span></h1>
-        ${isCurrent ? html`<span class="btn icon disabled">${icon('right')}</span>` : html`<a class="btn icon" href="/?month=${shiftMonth(month, 1)}" aria-label="Nächster Monat">${icon('right')}</a>`}
-      </div>
-      ${totalsCard(totals, rate)}
+      <header class="largetitle">
+        <h1>${monthName} <span>${month.slice(0, 4)}</span></h1>
+        <nav class="monthsw" aria-label="Monat wechseln">
+          <a href="/?month=${shiftMonth(month, -1)}" aria-label="Vormonat">${icon('left')}</a>
+          ${isCurrent ? html`<span class="off" aria-hidden="true">${icon('right')}</span>` : html`<a href="/?month=${shiftMonth(month, 1)}" aria-label="Nächster Monat">${icon('right')}</a>`}
+        </nav>
+      </header>
+
+      <section class="tile total">
+        <span class="cap">Summe ${monthName}</span>
+        <strong>${fmtEur(kmCents + extra)}</strong>
+        <div class="stats">
+          <div><b>${totals.count}</b><span>${totals.count === 1 ? 'Fahrt' : 'Fahrten'}</span></div>
+          <div><b>${fmtKm(totals.km)}</b><span>Kilometer</span></div>
+          <div><b>${fmtEur(extra)}</b><span>Zusatzkosten</span></div>
+        </div>
+        <small>inkl. Kilometerpauschale ${fmtEur(Math.round(rate * 100))} pro km</small>
+      </section>
+
       ${trips.length === 0
-        ? html`<div class="empty"><p>Noch keine Fahrten in diesem Monat.</p><a class="btn primary" href="/trips/new">${icon('plus')} Fahrt eintragen</a></div>`
-        : html`<ol class="log">${trips.map((t) => html`
+        ? html`<section class="tile emptytile"><p>Noch keine Fahrten in diesem Monat.</p><a class="btn primary" href="/trips/new">${icon('plus')} Fahrt eintragen</a></section>`
+        : html`<h2 class="grouphead">${trips.length} ${trips.length === 1 ? 'Fahrt' : 'Fahrten'}</h2>
+          <ul class="group">${trips.map((t) => html`
             <li>
-              <a class="entry" href="/trips/${t.id}/edit">
-                <div class="day" aria-label="${fmtDate(t.date, true)}"><b>${Number(t.date.slice(8, 10))}</b><span>${WEEKDAYS[new Date(`${t.date}T12:00:00`).getDay()]}</span></div>
-                <div class="what">
-                  <div class="route">${t.start_place} <span class="arrow">${t.round_trip ? '⇄' : '→'}</span> ${t.destination}</div>
-                  <div class="reason">${t.reason}</div>
-                  ${t.round_trip || costLine(t) || t.receipt_count ? html`<div class="meta">${[
+              <a class="row" href="/trips/${t.id}/edit">
+                <span class="cal" aria-label="${fmtDate(t.date, true)}"><small>${WEEKDAYS[new Date(`${t.date}T12:00:00`).getDay()]}</small><b>${Number(t.date.slice(8, 10))}</b></span>
+                <span class="txt">
+                  <span class="route">${t.start_place} <span class="arrow">${t.round_trip ? '⇄' : '→'}</span> ${t.destination}</span>
+                  <span class="reason">${t.reason}</span>
+                  ${t.round_trip || costLine(t) || t.receipt_count ? html`<span class="meta">${[
                     t.round_trip ? html`<span>Hin und zurück</span>` : '',
                     costLine(t) ? html`<span>${costLine(t)}</span>` : '',
-                    t.receipt_count ? html`<span class="clip">${icon('clip')}${t.receipt_count} ${t.receipt_count === 1 ? 'Beleg' : 'Belege'}</span>` : '',
-                  ]}</div>` : ''}
-                </div>
-                <div class="km">${fmtKm(t.km).replace(' km', '')}<small>km</small></div>
+                    t.receipt_count ? html`<span class="clip">${icon('clip')}${t.receipt_count}</span>` : '',
+                  ]}</span>` : ''}
+                </span>
+                <span class="end"><b>${fmtKm(t.km)}</b>${icon('right')}</span>
               </a>
             </li>`)}
-          </ol>`}`,
+          </ul>`}`,
   });
 }
 
