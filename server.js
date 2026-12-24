@@ -4,11 +4,13 @@ const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const multer = require('multer');
-const archiver = require('archiver');
+const { ZipArchive } = require('archiver');
 const { db, getKmRate, setSetting, receiptDir } = require('./src/db');
 const auth = require('./src/auth');
 const views = require('./src/views');
 const { buildWorkbook } = require('./src/export');
+const QRCode = require('qrcode');
+const totp = require('./src/totp');
 const {
   todayISO, isValidDate, isValidMonth, parseDecimal, monthBounds, shiftMonth, monthLabel,
 } = require('./src/util');
@@ -69,7 +71,18 @@ app.use((req, res, next) => {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'same-origin',
+    // Browser lädt nur Skripte, Styles, Bilder und Schriften von dieser App selbst
+    'Content-Security-Policy': [
+      "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data: blob:",
+      "font-src 'self'", "connect-src 'self'", "object-src 'none'", "base-uri 'none'",
+      "form-action 'self'", "frame-ancestors 'none'",
+    ].join('; '),
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Permissions-Policy': 'geolocation=(), microphone=(), payment=(), usb=()',
   });
+  // Nur noch verschlüsselt verbinden (HTTPS), ein Jahr lang
+  if (process.env.COOKIE_SECURE === 'true') res.set('Strict-Transport-Security', 'max-age=31536000');
   next();
 });
 app.get('/healthz', (req, res) => res.type('text').send('ok'));
@@ -77,6 +90,19 @@ app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
 app.use(express.urlencoded({ extended: false, limit: '50kb' }));
 app.use(auth.loadUser);
 app.use(auth.csrfProtect);
+app.use(auth.requireOwnPassword);
+
+// Notfall: 2FA eines Kontos zurücksetzen, falls Handy UND Ersatzcodes weg sind.
+// In Railway die Variable MFA_RESET_EMAIL setzen, neu starten, danach wieder entfernen.
+if (process.env.MFA_RESET_EMAIL) {
+  const u = db.prepare('SELECT id FROM users WHERE email = ?').get(normEmail(process.env.MFA_RESET_EMAIL));
+  if (u) {
+    db.prepare('UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE id = ?').run(u.id);
+    db.prepare('DELETE FROM backup_codes WHERE user_id = ?').run(u.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
+    console.log('Zwei-Faktor-Anmeldung zurückgesetzt für Konto', u.id, '– Variable MFA_RESET_EMAIL jetzt wieder entfernen.');
+  }
+}
 
 const userCount = () => db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
 const normEmail = (e) => String(e || '').trim().toLowerCase();
@@ -119,15 +145,57 @@ app.post('/login', (req, res) => {
   const key = `${req.ip}|${email}`;
   const fail = (msg, status = 401) => res.status(status).send(views.loginPage({ error: msg, email, registration: !!REGISTRATION_CODE }));
 
-  if (auth.loginBlocked(key)) return fail('Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen.', 429);
+  const acct = `konto|${email}`; // zusätzlich pro Konto – auch bei wechselnden IP-Adressen
+  if (auth.loginBlocked(key) || auth.loginBlocked(acct, 20)) return fail('Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen.', 429);
   const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
   if (!user || !auth.verifyPassword(password, user.password_hash)) {
-    auth.loginFailed(key);
+    auth.loginFailed(key); auth.loginFailed(acct);
     return fail('E-Mail oder Passwort ist falsch.');
   }
   if (!user.active) return fail('Dieses Konto ist deaktiviert. Bitte bei HR melden.', 403);
   auth.loginSucceeded(key);
+  if (user.totp_secret) {
+    auth.startMfa(req, res, user.id);
+    return res.redirect('/login/code');
+  }
   auth.setSessionCookie(req, res, auth.createSession(user.id));
+  res.redirect('/');
+});
+
+// Zweiter Schritt: 6-stelliger Code aus der App (oder ein Ersatzcode)
+app.get('/login/code', (req, res) => {
+  if (!auth.readMfa(req)) return res.redirect('/login');
+  res.send(views.mfaCodePage({}));
+});
+
+app.post('/login/code', (req, res) => {
+  const ch = auth.readMfa(req);
+  if (!ch) return res.status(400).send(views.loginPage({ error: 'Die Zeit ist abgelaufen. Bitte erneut anmelden.', registration: !!REGISTRATION_CODE }));
+  const acct = `konto|${ch.email}`;
+  const input = String(req.body.code || '').trim();
+  let ok = false;
+  const step = totp.verify(ch.totp_secret, input, ch.totp_last_step);
+  if (step) {
+    db.prepare('UPDATE users SET totp_last_step = ? WHERE id = ?').run(step, ch.user_id);
+    ok = true;
+  } else if (totp.normBackup(input).length === 10) {
+    const r = db.prepare('UPDATE backup_codes SET used_at = datetime(\'now\') WHERE user_id = ? AND code_hash = ? AND used_at IS NULL')
+      .run(ch.user_id, totp.hashBackup(input));
+    ok = r.changes === 1;
+  }
+  if (!ok) {
+    auth.loginFailed(acct);
+    const attempts = ch.attempts + 1;
+    if (attempts >= 5 || auth.loginBlocked(acct, 20)) {
+      auth.endMfa(res, ch.id);
+      return res.status(429).send(views.loginPage({ error: 'Zu viele falsche Codes. Bitte erneut anmelden.', registration: !!REGISTRATION_CODE }));
+    }
+    db.prepare('UPDATE mfa_challenges SET attempts = ? WHERE id = ?').run(attempts, ch.id);
+    return res.status(401).send(views.mfaCodePage({ error: 'Der Code stimmt nicht. Bitte den aktuellen Code aus der App eingeben.' }));
+  }
+  auth.endMfa(res, ch.id);
+  auth.loginSucceeded(acct);
+  auth.setSessionCookie(req, res, auth.createSession(ch.user_id));
   res.redirect('/');
 });
 
@@ -331,6 +399,84 @@ app.post('/account/password', auth.requireLogin, (req, res) => {
   res.redirect('/account?ok=pw');
 });
 
+// Pflicht nach Start-Passwort von HR
+app.get('/account/new-password', auth.requireLogin, (req, res) => {
+  if (!req.user.mustChangePw) return res.redirect('/');
+  res.send(views.newPasswordPage({ user: req.user, csrf: req.csrf }));
+});
+
+app.post('/account/new-password', auth.requireLogin, (req, res) => {
+  if (!req.user.mustChangePw) return res.redirect('/');
+  const fail = (error) => res.status(400).send(views.newPasswordPage({ user: req.user, csrf: req.csrf, error }));
+  const pw = String(req.body.password || '');
+  const problem = auth.passwordProblem(pw);
+  if (problem) return fail(problem);
+  if (pw !== String(req.body.password2 || '')) return fail('Die beiden Passwörter stimmen nicht überein.');
+  const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
+  if (auth.verifyPassword(pw, row.password_hash)) return fail('Bitte ein anderes Passwort als das Start-Passwort wählen.');
+  db.prepare('UPDATE users SET password_hash = ?, must_change_pw = 0 WHERE id = ?').run(auth.hashPassword(pw), req.user.id);
+  db.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(req.user.id, req.sessionId);
+  res.redirect(req.user.isHR ? '/hr' : '/?ok=pwset');
+});
+
+// Zwei-Faktor-Anmeldung einrichten / verwalten
+const ISSUER = 'Purnamh Fahrtenbuch';
+function newBackupCodes(userId) {
+  const codes = totp.generateBackupCodes();
+  db.transaction(() => {
+    db.prepare('DELETE FROM backup_codes WHERE user_id = ?').run(userId);
+    const ins = db.prepare('INSERT INTO backup_codes (user_id, code_hash) VALUES (?, ?)');
+    for (const c of codes) ins.run(userId, totp.hashBackup(c));
+  })();
+  return codes;
+}
+
+async function renderMfaSetup(req, res, error) {
+  let { totp_pending: secret } = db.prepare('SELECT totp_pending FROM users WHERE id = ?').get(req.user.id);
+  if (!secret) {
+    secret = totp.generateSecret();
+    db.prepare('UPDATE users SET totp_pending = ? WHERE id = ?').run(secret, req.user.id);
+  }
+  const qr = await QRCode.toString(totp.otpauthUrl(secret, req.user.email, ISSUER), { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+  res.status(error ? 400 : 200).send(views.mfaSetupPage({ user: req.user, csrf: req.csrf, qr, secret, error, required: req.user.isHR }));
+}
+
+app.get('/account/2fa', auth.requireLogin, async (req, res, next) => {
+  try {
+    if (req.user.hasMfa) {
+      const left = db.prepare('SELECT COUNT(*) AS n FROM backup_codes WHERE user_id = ? AND used_at IS NULL').get(req.user.id).n;
+      return res.send(views.mfaStatusPage({ user: req.user, csrf: req.csrf, left, msg: req.query.ok }));
+    }
+    await renderMfaSetup(req, res);
+  } catch (e) { next(e); }
+});
+
+app.post('/account/2fa', auth.requireLogin, async (req, res, next) => {
+  try {
+    if (req.user.hasMfa) return res.redirect('/account/2fa');
+    const { totp_pending: secret } = db.prepare('SELECT totp_pending FROM users WHERE id = ?').get(req.user.id);
+    const step = secret && totp.verify(secret, req.body.code, 0);
+    if (!step) return renderMfaSetup(req, res, 'Der Code stimmt nicht. Bitte den aktuell angezeigten 6-stelligen Code eingeben.');
+    db.prepare('UPDATE users SET totp_secret = ?, totp_pending = NULL, totp_last_step = ? WHERE id = ?').run(secret, step, req.user.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(req.user.id, req.sessionId);
+    res.send(views.backupCodesPage({ user: req.user, codes: newBackupCodes(req.user.id), first: true }));
+  } catch (e) { next(e); }
+});
+
+// Neue Ersatzcodes oder neues Handy – beides nur mit Passwort
+app.post('/account/2fa/:action(codes|reset)', auth.requireLogin, (req, res) => {
+  if (!req.user.hasMfa) return res.redirect('/account/2fa');
+  const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
+  if (!auth.verifyPassword(String(req.body.password || ''), row.password_hash)) {
+    const left = db.prepare('SELECT COUNT(*) AS n FROM backup_codes WHERE user_id = ? AND used_at IS NULL').get(req.user.id).n;
+    return res.status(400).send(views.mfaStatusPage({ user: req.user, csrf: req.csrf, left, error: 'Das Passwort ist falsch.' }));
+  }
+  if (req.params.action === 'codes') return res.send(views.backupCodesPage({ user: req.user, codes: newBackupCodes(req.user.id) }));
+  db.prepare('UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE id = ?').run(req.user.id);
+  db.prepare('DELETE FROM backup_codes WHERE user_id = ?').run(req.user.id);
+  res.redirect('/account/2fa');
+});
+
 // ===================== HR =====================
 function hrFilters(query) {
   const today = todayISO();
@@ -412,7 +558,7 @@ app.get('/hr/belege.zip', auth.requireHR, (req, res, next) => {
     'Content-Disposition': `attachment; filename="Belege_${filters.from}_bis_${filters.to}.zip"`,
     'Cache-Control': 'no-store',
   });
-  const zip = archiver('zip', { zlib: { level: 0 } }); // Fotos sind schon komprimiert
+  const zip = new ZipArchive({ zlib: { level: 0 } }); // Fotos sind schon komprimiert
   zip.on('error', next);
   zip.pipe(res);
   const counter = new Map();
@@ -463,7 +609,7 @@ app.post('/hr/users', auth.requireHR, (req, res) => {
   if (error) {
     return res.status(400).send(views.hrUsersPage({ user: req.user, csrf: req.csrf, users: allUsers(), error, values: { name, email, role } }));
   }
-  db.prepare('INSERT INTO users (email, name, password_hash, role) VALUES (?, ?, ?, ?)').run(email, name, auth.hashPassword(password), role);
+  db.prepare('INSERT INTO users (email, name, password_hash, role, must_change_pw) VALUES (?, ?, ?, ?, 1)').run(email, name, auth.hashPassword(password), role);
   res.redirect('/hr/users?ok=usercreated');
 });
 
@@ -475,6 +621,7 @@ app.post('/hr/users/:id', auth.requireHR, (req, res) => {
   const role = req.body.role === 'hr' ? 'hr' : 'employee';
   const active = req.body.active === '0' ? 0 : 1;
   const password = String(req.body.password || '');
+  const resetMfa = req.body.reset_mfa === '1' && !!target.totp_secret;
   const fail = (error) => res.status(400).send(views.hrUsersPage({ user: req.user, csrf: req.csrf, users: allUsers(), error }));
 
   if (!name) return fail('Bitte Namen angeben.');
@@ -489,10 +636,15 @@ app.post('/hr/users/:id', auth.requireHR, (req, res) => {
 
   db.transaction(() => {
     db.prepare('UPDATE users SET name = ?, email = ?, role = ?, active = ? WHERE id = ?').run(name, email, role, active, target.id);
-    if (password) db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(auth.hashPassword(password), target.id);
-    if (password || !active) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);
+    // Von HR gesetztes Passwort = Start-Passwort: beim nächsten Login muss ein eigenes gewählt werden
+    if (password) db.prepare('UPDATE users SET password_hash = ?, must_change_pw = ? WHERE id = ?').run(auth.hashPassword(password), target.id === req.user.id ? 0 : 1, target.id);
+    if (resetMfa) {
+      db.prepare('UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE id = ?').run(target.id);
+      db.prepare('DELETE FROM backup_codes WHERE user_id = ?').run(target.id);
+    }
+    if (password || !active || resetMfa) db.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(target.id, req.sessionId);
   })();
-  res.redirect(`/hr/users?ok=${password ? 'pwreset' : 'userupdated'}`);
+  res.redirect(`/hr/users?ok=${password ? 'pwreset' : resetMfa ? 'mfareset' : 'userupdated'}`);
 });
 
 app.get('/hr/settings', auth.requireHR, (req, res) => {

@@ -86,3 +86,10 @@ public/          CSS, JS, App-Icon
 6. Seite öffnen und **sofort den ersten HR-Account anlegen**.
 
 `railway.json` setzt Dockerfile-Build, Health-Check (`/healthz`) und Neustart bei Fehlern.
+
+## Sicherheit
+
+- **Zwei-Faktor-Anmeldung (2FA):** Für HR-Konten Pflicht (Authenticator-App, z. B. Microsoft Authenticator). Bei der Einrichtung gibt es 8 Ersatzcodes für den Notfall.
+- **Handy verloren:** Ein anderes HR-Konto setzt die 2FA unter *HR → Mitarbeiter → Bearbeiten* zurück.
+- **Notfall, wenn kein HR-Konto mehr hineinkommt:** In Railway die Variable `MFA_RESET_EMAIL` auf die E-Mail des Kontos setzen. Nach dem Neustart ist die 2FA dieses Kontos zurückgesetzt. Danach die Variable **wieder löschen**.
+- **Start-Passwörter:** Von HR vergebene Passwörter müssen bei der ersten Anmeldung durch ein eigenes ersetzt werden.

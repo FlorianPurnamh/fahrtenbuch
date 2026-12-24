@@ -63,7 +63,7 @@ function readCookie(req, name) {
 }
 
 const findSession = db.prepare(`
-  SELECT s.id AS sid, s.csrf, s.expires_at, u.id, u.email, u.name, u.role, u.active
+  SELECT s.id AS sid, s.csrf, s.expires_at, u.id, u.email, u.name, u.role, u.active, u.must_change_pw, u.totp_secret
   FROM sessions s JOIN users u ON u.id = s.user_id
   WHERE s.id = ?`);
 
@@ -73,7 +73,10 @@ function loadUser(req, res, next) {
   if (sid) {
     const row = findSession.get(sid);
     if (row && row.expires_at > Date.now() && row.active) {
-      req.user = { id: row.id, email: row.email, name: row.name, role: row.role, isHR: row.role === 'hr' };
+      req.user = {
+        id: row.id, email: row.email, name: row.name, role: row.role, isHR: row.role === 'hr',
+        mustChangePw: !!row.must_change_pw, hasMfa: !!row.totp_secret,
+      };
       req.csrf = row.csrf;
       req.sessionId = sid;
       // Sliding expiration: Sitzung verlängern, wenn sie zur Hälfte abgelaufen ist
@@ -97,7 +100,45 @@ function requireLogin(req, res, next) {
 function requireHR(req, res, next) {
   if (!req.user) return res.redirect('/login');
   if (!req.user.isHR) return res.status(403).send('Kein Zugriff – nur für HR.');
+  // HR-Konten sehen alle Daten – deshalb ist die Zwei-Faktor-Anmeldung Pflicht
+  if (!req.user.hasMfa) return res.redirect('/account/2fa?pflicht=1');
   next();
+}
+
+/** Wer ein Start-Passwort von HR hat, muss zuerst ein eigenes festlegen. */
+const PW_FREE = new Set(['/account/new-password', '/logout']);
+function requireOwnPassword(req, res, next) {
+  if (!req.user || !req.user.mustChangePw || PW_FREE.has(req.path)) return next();
+  if (req.method === 'GET') return res.redirect('/account/new-password');
+  return res.status(403).send('Bitte zuerst ein eigenes Passwort festlegen.');
+}
+
+// ---------- Zweiter Schritt der Anmeldung (Code aus der Authenticator-App) ----------
+const MFA_COOKIE = 'mfa';
+const MFA_MINUTES = 5;
+function startMfa(req, res, userId) {
+  const id = crypto.randomBytes(32).toString('hex');
+  db.prepare('INSERT INTO mfa_challenges (id, user_id, expires_at) VALUES (?, ?, ?)').run(id, userId, Date.now() + MFA_MINUTES * 60e3);
+  res.cookie(MFA_COOKIE, id, {
+    httpOnly: true, sameSite: 'lax', path: '/',
+    secure: process.env.COOKIE_SECURE === 'true' || req.secure,
+    maxAge: MFA_MINUTES * 60e3,
+  });
+}
+function readMfa(req) {
+  const id = readCookie(req, MFA_COOKIE);
+  if (!id) return null;
+  const row = db.prepare(`SELECT c.*, u.email, u.name, u.active, u.totp_secret, u.totp_last_step
+    FROM mfa_challenges c JOIN users u ON u.id = c.user_id WHERE c.id = ?`).get(id);
+  if (!row || row.expires_at < Date.now() || !row.active || !row.totp_secret) {
+    if (row) db.prepare('DELETE FROM mfa_challenges WHERE id = ?').run(id);
+    return null;
+  }
+  return row;
+}
+function endMfa(res, id) {
+  db.prepare('DELETE FROM mfa_challenges WHERE id = ?').run(id);
+  res.clearCookie(MFA_COOKIE, { path: '/' });
 }
 
 /** CSRF-Schutz: Origin-Prüfung für alle POSTs + Token für angemeldete Anfragen. */
@@ -132,11 +173,11 @@ const attempts = new Map();
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 10;
 
-function loginBlocked(key) {
+function loginBlocked(key, max = MAX_ATTEMPTS) {
   const a = attempts.get(key);
   if (!a) return false;
   if (Date.now() - a.first > WINDOW_MS) { attempts.delete(key); return false; }
-  return a.count >= MAX_ATTEMPTS;
+  return a.count >= max;
 }
 function loginFailed(key) {
   const a = attempts.get(key);
@@ -146,11 +187,15 @@ function loginFailed(key) {
 function loginSucceeded(key) { attempts.delete(key); }
 
 // abgelaufene Sessions regelmäßig aufräumen
-setInterval(() => db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now()), 3600e3).unref();
+setInterval(() => {
+  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+  db.prepare('DELETE FROM mfa_challenges WHERE expires_at < ?').run(Date.now());
+}, 3600e3).unref();
 
 module.exports = {
   hashPassword, verifyPassword, passwordProblem,
   createSession, setSessionCookie, destroySession,
-  loadUser, requireLogin, requireHR, csrfProtect, csrfAfterUpload,
+  loadUser, requireLogin, requireHR, requireOwnPassword, csrfProtect, csrfAfterUpload,
+  startMfa, readMfa, endMfa,
   loginBlocked, loginFailed, loginSucceeded,
 };

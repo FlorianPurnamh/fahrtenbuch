@@ -74,6 +74,29 @@ if (!db.prepare('PRAGMA table_info(trips)').all().some((c) => c.name === 'km_rat
   db.prepare('UPDATE trips SET km_rate = ?').run(getKmRate());
 }
 
+// Migration: Sicherheit – Pflicht-Passwortwechsel und Zwei-Faktor-Anmeldung
+{
+  const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!cols.includes('must_change_pw')) db.exec('ALTER TABLE users ADD COLUMN must_change_pw INTEGER NOT NULL DEFAULT 0');
+  if (!cols.includes('totp_secret')) db.exec('ALTER TABLE users ADD COLUMN totp_secret TEXT');      // gesetzt = 2FA aktiv
+  if (!cols.includes('totp_pending')) db.exec('ALTER TABLE users ADD COLUMN totp_pending TEXT');    // während der Einrichtung
+  if (!cols.includes('totp_last_step')) db.exec('ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0');
+}
+db.exec(`
+  CREATE TABLE IF NOT EXISTS backup_codes (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used_at   TEXT
+  );
+  CREATE TABLE IF NOT EXISTS mfa_challenges (
+    id         TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL,
+    attempts   INTEGER NOT NULL DEFAULT 0
+  );
+`);
+
 // Abgerechnete (gesperrte) Monate, Format YYYY-MM
 db.exec(`CREATE TABLE IF NOT EXISTS locked_months (
   month     TEXT PRIMARY KEY,

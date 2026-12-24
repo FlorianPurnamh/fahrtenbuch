@@ -29,6 +29,7 @@ const ICONS = {
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   clip: '<path d="M20 11.5l-8 8a5 5 0 01-7-7l8.5-8.5a3.3 3.3 0 014.7 4.7L9.7 17.2a1.7 1.7 0 01-2.4-2.4L15 7"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 018 0v3"/>',
   unlock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 017.7-1.5"/>',
 };
@@ -45,6 +46,8 @@ const MESSAGES = {
   settings: 'Einstellungen gespeichert.',
   locked: 'Monat abgeschlossen. Die Fahrten können jetzt nicht mehr geändert werden.',
   unlocked: 'Monat wieder geöffnet.',
+  pwset: 'Dein neues Passwort ist gespeichert.',
+  mfareset: 'Zwei-Faktor-Anmeldung zurückgesetzt. Die Person richtet sie bei der nächsten Anmeldung neu ein.',
 };
 
 // ---------- Grundgerüst ----------
@@ -348,6 +351,12 @@ function accountPage({ user, csrf, msg, error }) {
         <div><dt>E-Mail</dt><dd>${user.email}</dd></div>
         <div><dt>Rolle</dt><dd>${user.isHR ? 'HR / Administrator' : 'Mitarbeiter'}</dd></div>
       </dl>
+      ${user.isHR || user.hasMfa ? html`
+        <a class="mfa-row" href="/account/2fa">
+          ${icon('shield')}
+          <span><b>Zwei-Faktor-Anmeldung</b><small>${user.hasMfa ? 'Aktiv' : 'Noch nicht eingerichtet – für HR Pflicht'}</small></span>
+          ${icon('right')}
+        </a>` : ''}
       <h2>Passwort ändern</h2>
       <form method="post" action="/account/password" class="form">
         ${csrfField(csrf)}
@@ -465,7 +474,7 @@ function hrUsersPage({ user, csrf, users, msg, error, values = {} }) {
             </label>
           </div>
           <button class="btn primary">Anlegen</button>
-          <p class="muted small">Gib dem Mitarbeiter E-Mail und Start-Passwort weiter – er kann das Passwort danach unter „Konto“ selbst ändern.</p>
+          <p class="muted small">Gib E-Mail und Start-Passwort weiter. Bei der ersten Anmeldung muss ein eigenes Passwort festgelegt werden. HR-Konten richten außerdem die Zwei-Faktor-Anmeldung ein.</p>
         </form>
       </details>
 
@@ -473,7 +482,7 @@ function hrUsersPage({ user, csrf, users, msg, error, values = {} }) {
         ${users.map((u) => html`
           <div class="card user ${u.active ? '' : 'inactive'}">
             <div class="user-head">
-              <div><strong>${u.name}</strong> ${u.role === 'hr' ? html`<span class="badge">HR</span>` : ''} ${u.active ? '' : html`<span class="badge grey">inaktiv</span>`}<br>
+              <div><strong>${u.name}</strong> ${u.role === 'hr' ? html`<span class="badge">HR</span>` : ''} ${u.active ? '' : html`<span class="badge grey">inaktiv</span>`} ${u.totp_secret ? html`<span class="badge grey">2FA</span>` : u.role === 'hr' ? html`<span class="badge grey">2FA fehlt</span>` : ''} ${u.must_change_pw ? html`<span class="badge grey">Start-Passwort</span>` : ''}<br>
                 <span class="muted small">${u.email} · ${u.trip_count} Fahrten</span></div>
             </div>
             <details>
@@ -498,7 +507,9 @@ function hrUsersPage({ user, csrf, users, msg, error, values = {} }) {
                     </select>
                   </label>
                 </div>
-                <label>Neues Passwort setzen <input name="password" minlength="8" autocomplete="off" placeholder="leer lassen = unverändert"></label>
+                <label>Neues Passwort setzen <input name="password" minlength="8" autocomplete="off" placeholder="leer lassen = unverändert">
+                  <small class="muted">Muss bei der nächsten Anmeldung durch ein eigenes ersetzt werden.</small></label>
+                ${u.totp_secret ? html`<label class="check"><input type="checkbox" name="reset_mfa" value="1"> Zwei-Faktor-Anmeldung zurücksetzen (z. B. Handy verloren)</label>` : ''}
                 <button class="btn primary">Speichern</button>
               </form>
             </details>
@@ -528,7 +539,7 @@ function hrSettingsPage({ user, csrf, rate, msg, error, registration, storage })
       </form>
       <div class="card narrow">
         <strong>Speicherplatz Belege</strong>
-        <div class="meter"><div style="width:${Math.min(100, (storage.bytes / storage.limitBytes) * 100).toFixed(1)}%"></div></div>
+        <progress class="meter" max="1000" value="${Math.min(1000, Math.round((storage.bytes / storage.limitBytes) * 1000))}"></progress>
         <p class="small muted">${storage.count} Belege · ${(storage.bytes / 1048576).toFixed(1).replace('.', ',')} MB von ${(storage.limitBytes / 1073741824).toFixed(1).replace('.', ',')} GB (Richtwert, siehe STORAGE_LIMIT_GB).<br>
         Fotos werden beim Hochladen auf ca. 1600 px verkleinert (meist 150–400 KB pro Beleg).</p>
       </div>
@@ -538,6 +549,121 @@ function hrSettingsPage({ user, csrf, rate, msg, error, registration, storage })
           ? 'Aktiv: Mitarbeiter können sich mit dem Firmencode selbst registrieren (Umgebungsvariable REGISTRATION_CODE).'
           : 'Deaktiviert: Konten werden nur durch HR angelegt. Zum Aktivieren die Umgebungsvariable REGISTRATION_CODE setzen.'}</p>
       </div>`,
+  });
+}
+
+// ---------- Sicherheit: Start-Passwort ersetzen, Zwei-Faktor-Anmeldung ----------
+function newPasswordPage({ user, csrf, error }) {
+  return layout({
+    title: 'Eigenes Passwort festlegen',
+    body: html`
+      <div class="auth">
+        <img class="logo" src="/logo.png" alt="purnamh società benefit">
+        <h1>Eigenes Passwort festlegen</h1>
+        <p class="lead">Hallo ${user.name.split(' ')[0]}, du hast dich mit einem Start-Passwort angemeldet. Bitte lege jetzt ein eigenes Passwort fest, das nur du kennst.</p>
+        ${errorBox(error)}
+        <form method="post" action="/account/new-password" class="form">
+          ${csrfField(csrf)}
+          <input type="email" name="email" value="${user.email}" autocomplete="username" hidden>
+          <label>Neues Passwort <input type="password" name="password" required minlength="8" autocomplete="new-password" autofocus>
+            <small class="muted">Mindestens 8 Zeichen. Gut merkbar und sicher: drei, vier Wörter hintereinander.</small></label>
+          <label>Neues Passwort wiederholen <input type="password" name="password2" required minlength="8" autocomplete="new-password"></label>
+          <button class="btn primary block big">Passwort speichern</button>
+        </form>
+        <form method="post" action="/logout" class="center">${csrfField(csrf)}<button class="btn block ghost">Abmelden</button></form>
+      </div>`,
+  });
+}
+
+function mfaCodePage({ error }) {
+  return layout({
+    title: 'Bestätigungscode',
+    body: html`
+      <div class="auth">
+        <img class="logo" src="/logo.png" alt="purnamh società benefit">
+        <h1>Bestätigungscode</h1>
+        <p class="lead">Öffne deine Authenticator-App und gib den 6-stelligen Code für das Fahrtenbuch ein.</p>
+        ${errorBox(error)}
+        <form method="post" action="/login/code" class="form">
+          <label>Code
+            <input name="code" class="codein" inputmode="numeric" autocomplete="one-time-code" maxlength="11" required autofocus placeholder="123456">
+          </label>
+          <button class="btn primary block big">Bestätigen</button>
+        </form>
+        <details class="small muted helpbox">
+          <summary>Handy nicht dabei?</summary>
+          <p>Gib stattdessen einen deiner Ersatzcodes ein (Format <b>abcde-12345</b>). Jeder Ersatzcode funktioniert nur einmal. Hast du keine mehr, kann ein anderes HR-Konto die Zwei-Faktor-Anmeldung für dich zurücksetzen.</p>
+        </details>
+        <p class="center"><a href="/login">Abbrechen</a></p>
+      </div>`,
+  });
+}
+
+function mfaSetupPage({ user, csrf, qr, secret, error, required }) {
+  return layout({
+    title: 'Zwei-Faktor-Anmeldung einrichten',
+    user,
+    active: 'account',
+    body: html`
+      <h1>Zwei-Faktor-Anmeldung</h1>
+      ${required ? html`<p class="locknote">${icon('shield')}<span><b>Für HR-Konten Pflicht.</b> Du siehst die Daten aller Mitarbeiter. Darum brauchst du bei der Anmeldung zusätzlich zum Passwort einen Code von deinem Handy.</span></p>` : ''}
+      ${errorBox(error)}
+      <ol class="steps">
+        <li><b>App installieren</b><span>z. B. <i>Microsoft Authenticator</i> oder <i>Google Authenticator</i> aus dem App Store bzw. Play Store.</span></li>
+        <li><b>QR-Code scannen</b><span>In der App auf „+“ bzw. „Konto hinzufügen“ tippen und diesen Code scannen:</span>
+          <div class="qr">${raw(qr)}</div>
+          <details class="small muted"><summary>Scannen geht nicht? Schlüssel von Hand eingeben</summary>
+            <p class="secret">${secret.match(/.{1,4}/g).join(' ')}</p></details>
+        </li>
+        <li><b>Code eingeben</b><span>Die App zeigt jetzt einen 6-stelligen Code für „Purnamh Fahrtenbuch“.</span>
+          <form method="post" action="/account/2fa" class="form">
+            ${csrfField(csrf)}
+            <input name="code" class="codein" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required placeholder="123456">
+            <button class="btn primary block big">Einrichten</button>
+          </form>
+        </li>
+      </ol>`,
+  });
+}
+
+function backupCodesPage({ user, codes, first }) {
+  return layout({
+    title: 'Ersatzcodes',
+    user,
+    active: 'account',
+    body: html`
+      <h1>${first ? 'Fertig eingerichtet' : 'Neue Ersatzcodes'}</h1>
+      ${first ? html`<div class="flash ok" role="status">${icon('check')}<span>Die Zwei-Faktor-Anmeldung ist aktiv.</span></div>` : ''}
+      <p>Falls dein Handy einmal verloren geht, kommst du mit diesen <b>Ersatzcodes</b> trotzdem hinein. Jeder Code funktioniert nur einmal.</p>
+      <p><b>Jetzt notieren oder ausdrucken und sicher aufbewahren</b> – sie werden nur dieses eine Mal angezeigt.${first ? '' : ' Die alten Ersatzcodes gelten ab sofort nicht mehr.'}</p>
+      <ul class="codes">${codes.map((c) => html`<li>${c}</li>`)}</ul>
+      <a class="btn primary block big" href="${user.isHR ? '/hr' : '/account'}">Ich habe die Codes notiert – weiter</a>`,
+  });
+}
+
+function mfaStatusPage({ user, csrf, left, error }) {
+  return layout({
+    title: 'Zwei-Faktor-Anmeldung',
+    user,
+    active: 'account',
+    body: html`
+      <h1>Zwei-Faktor-Anmeldung</h1>
+      ${errorBox(error)}
+      <p class="locknote">${icon('shield')}<span><b>Aktiv.</b> Bei der Anmeldung wird zusätzlich ein Code aus deiner Authenticator-App abgefragt. Noch ${left} von 8 Ersatzcodes übrig.</span></p>
+      <h2>Neue Ersatzcodes erzeugen</h2>
+      <form method="post" action="/account/2fa/codes" class="form">
+        ${csrfField(csrf)}
+        <label>Dein Passwort zur Bestätigung <input type="password" name="password" required autocomplete="current-password"></label>
+        <button class="btn block">Neue Ersatzcodes anzeigen</button>
+      </form>
+      <h2>Neues Handy</h2>
+      <p class="muted small">Damit wird die bisherige App ungültig und du richtest die Zwei-Faktor-Anmeldung gleich neu ein.</p>
+      <form method="post" action="/account/2fa/reset" class="form" data-confirm="Zwei-Faktor-Anmeldung jetzt neu einrichten? Die alte App funktioniert danach nicht mehr.">
+        ${csrfField(csrf)}
+        <label>Dein Passwort zur Bestätigung <input type="password" name="password" required autocomplete="current-password"></label>
+        <button class="btn block">Auf neuem Handy einrichten</button>
+      </form>
+      <p class="center"><a href="/account">Zurück zum Konto</a></p>`,
   });
 }
 
@@ -579,4 +705,5 @@ function hrMonthsPage({ user, csrf, months, current, msg }) {
 module.exports = {
   loginPage, setupPage, registerPage, tripsPage, tripFormPage, accountPage,
   hrTripsPage, hrUsersPage, hrSettingsPage, hrMonthsPage,
+  newPasswordPage, mfaCodePage, mfaSetupPage, backupCodesPage, mfaStatusPage,
 };
