@@ -217,12 +217,16 @@ function tripFormPage({ user, csrf, trip, error, locations, isEdit, receipts = [
         <label>Grund der Fahrt
           <input name="reason" value="${v.reason || ''}" placeholder="z. B. Warenlieferung, Schulung …" required maxlength="500">
         </label>
+        <div class="seg-field">
+          <span class="seg-title" id="rt-title">Art der Fahrt</span>
+          <div class="seg" role="radiogroup" aria-labelledby="rt-title">
+            <label><input type="radio" name="round_trip" value="0" data-round-trip ${rt ? '' : raw('checked')}><span><b aria-hidden="true">→</b>Einfache Fahrt</span></label>
+            <label><input type="radio" name="round_trip" value="1" data-round-trip ${rt ? raw('checked') : ''}><span><b aria-hidden="true">⇄</b>Hin &amp; zurück</span></label>
+          </div>
+        </div>
         <label><span data-km-label>${rt ? 'Kilometer (einfache Strecke)' : 'Gefahrene Kilometer'}</span>
           <div class="suffix"><input name="km" value="${kmValue}" inputmode="decimal" placeholder="0" required autocomplete="off" data-km><span>km</span></div>
-        </label>
-        <label class="check">
-          <input type="checkbox" name="round_trip" value="1" data-round-trip ${rt ? raw('checked') : ''}>
-          <span>Hin- und Rückfahrt<small class="muted" data-km-hint>${rt ? 'Die Strecke wird verdoppelt.' : 'Einfache Strecke eingeben – wird verdoppelt.'}</small></span>
+          <small class="muted" data-km-hint>${rt ? 'Nur eine Richtung eingeben – die App verdoppelt.' : ''}</small>
         </label>
 
         <fieldset>

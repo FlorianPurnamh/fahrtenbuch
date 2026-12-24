@@ -77,13 +77,20 @@ input, select, textarea {
   padding: 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: #fff; color: var(--ink);
   min-height: 48px;
 }
-/* Häkchen (z. B. Hin- und Rückfahrt) */
-label.check {
-  display: flex; align-items: flex-start; gap: 12px; cursor: pointer;
-  padding: 12px; border: 1px solid var(--line-strong); border-radius: 10px; margin: -4px 0 16px;
+/* Auswahl Einfache Fahrt / Hin & zurück */
+.seg-field { margin-bottom: 14px; }
+.seg-title { display: block; font-weight: 600; font-size: .9rem; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+.seg label { margin: 0; position: relative; font-weight: 600; }
+.seg input { position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; }
+.seg span {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 48px; padding: 8px; border: 1px solid var(--line-strong); border-radius: 10px;
+  background: #fff; color: var(--ink); cursor: pointer; text-align: center; font-size: .95rem;
 }
-label.check input { width: 22px; height: 22px; min-height: 0; margin: 1px 0 0; padding: 0; flex: none; accent-color: var(--ink); }
-label.check small { margin-top: 2px; }
+.seg b { font-size: 1.1rem; line-height: 1; }
+.seg input:checked + span { background: var(--ink); border-color: var(--ink); color: #fff; }
+.seg input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
 .rt { margin-top: 2px; }
 input:focus, select:focus { outline: 2px solid var(--ink); outline-offset: 0; border-color: var(--ink); }
 input[type=date] { -webkit-appearance: none; appearance: none; }

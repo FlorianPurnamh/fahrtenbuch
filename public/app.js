@@ -100,17 +100,17 @@ document.addEventListener('change', async (e) => {
 
 // Hin- und Rückfahrt: Beschriftung und Hinweis live anpassen
 function updateRoundTrip(form) {
-  const box = form.querySelector('[data-round-trip]');
-  if (!box) return;
+  if (!form || !form.querySelector('[data-round-trip]')) return;
+  const round = form.querySelector('[data-round-trip]:checked')?.value === '1';
   const label = form.querySelector('[data-km-label]');
   const hint = form.querySelector('[data-km-hint]');
   let raw = (form.querySelector('[data-km]').value || '').trim();
   raw = raw.includes(',') && raw.includes('.') ? raw.replace(/\./g, '').replace(',', '.') : raw.replace(',', '.');
   const km = parseFloat(raw);
-  label.textContent = box.checked ? 'Kilometer (einfache Strecke)' : 'Gefahrene Kilometer';
-  if (!box.checked) hint.textContent = 'Einfache Strecke eingeben – wird verdoppelt.';
-  else if (km > 0) hint.textContent = `Gespeichert werden ${String(Math.round(km * 10) / 10 * 2).replace('.', ',')} km (hin und zurück).`;
-  else hint.textContent = 'Die Strecke wird verdoppelt.';
+  label.textContent = round ? 'Kilometer (einfache Strecke)' : 'Gefahrene Kilometer';
+  if (!round) hint.textContent = '';
+  else if (km > 0) hint.textContent = `Nur eine Richtung eingeben – gespeichert werden ${String(Math.round(km * 10) / 10 * 2).replace('.', ',')} km.`;
+  else hint.textContent = 'Nur eine Richtung eingeben – die App verdoppelt.';
 }
 document.addEventListener('input', (e) => { if (e.target.matches('[data-km]')) updateRoundTrip(e.target.form); });
 document.addEventListener('change', (e) => { if (e.target.matches('[data-round-trip]')) updateRoundTrip(e.target.form); });
