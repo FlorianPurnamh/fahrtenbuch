@@ -88,9 +88,9 @@ function loginPage({ error, email = '', registration }) {
       <div class="auth">
         <img class="logo" src="/logo.png" alt="purnamh società benefit">
         <h1>${APP_NAME}</h1>
-        <p class="muted">Bitte melde dich mit deinem Mitarbeiter-Konto an.</p>
+        <p class="lead">Melde dich mit deinem Mitarbeiter-Konto an.</p>
         ${errorBox(error)}
-        <form method="post" action="/login" class="card">
+        <form method="post" action="/login" class="form">
           <label>E-Mail
             <input type="email" name="email" value="${email}" autocomplete="username" required autofocus>
           </label>
@@ -99,7 +99,7 @@ function loginPage({ error, email = '', registration }) {
           </label>
           <button class="btn primary block">Anmelden</button>
         </form>
-        ${registration ? html`<p class="center"><a href="/register">Noch kein Konto? Registrieren</a></p>` : html`<p class="center muted small">Noch kein Konto? Bitte bei HR melden.</p>`}
+        ${registration ? html`<p class="center"><a href="/register">Noch kein Konto? Registrieren</a></p>` : html`<p class="muted small">Noch kein Konto? Bitte bei HR melden.</p>`}
       </div>`,
   });
 }
@@ -113,7 +113,7 @@ function setupPage({ error, values = {} }) {
         <h1>Ersteinrichtung</h1>
         <p class="muted">Lege den ersten HR-Account an. Damit kannst du danach Mitarbeiter anlegen und Daten exportieren.</p>
         ${errorBox(error)}
-        <form method="post" action="/setup" class="card">
+        <form method="post" action="/setup" class="form">
           <label>Name <input name="name" value="${values.name || ''}" required autocomplete="name"></label>
           <label>E-Mail <input type="email" name="email" value="${values.email || ''}" required autocomplete="username"></label>
           <label>Passwort <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
@@ -132,7 +132,7 @@ function registerPage({ error, values = {} }) {
         <h1>Registrieren</h1>
         <p class="muted">Den Firmencode bekommst du von HR.</p>
         ${errorBox(error)}
-        <form method="post" action="/register" class="card">
+        <form method="post" action="/register" class="form">
           <label>Vor- und Nachname <input name="name" value="${values.name || ''}" required autocomplete="name"></label>
           <label>Dienstliche E-Mail <input type="email" name="email" value="${values.email || ''}" required autocomplete="username"></label>
           <label>Passwort <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
@@ -145,6 +145,7 @@ function registerPage({ error, values = {} }) {
 }
 
 // ---------- Mitarbeiter: Fahrtenliste ----------
+const WEEKDAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 function costLine(t) {
   const parts = [];
   if (t.toll_cents) parts.push(`Maut ${fmtEur(t.toll_cents)}`);
@@ -157,13 +158,18 @@ function totalsCard(totals, rate) {
   const kmCents = Math.round(totals.km * rate * 100);
   const extra = totals.toll + totals.parking + totals.other;
   return html`
-    <div class="totals">
-      <div><span class="label">Fahrten</span><strong>${totals.count}</strong></div>
-      <div><span class="label">Kilometer</span><strong>${fmtKm(totals.km)}</strong></div>
-      <div><span class="label">Zusatzkosten</span><strong>${fmtEur(extra)}</strong></div>
-      <div class="dark"><span class="label">Gesamt*</span><strong>${fmtEur(kmCents + extra)}</strong></div>
-    </div>
-    <p class="muted small">* inkl. Kilometerpauschale ${fmtEur(Math.round(rate * 100))}/km</p>`;
+    <section class="summary">
+      <div class="sum-total">
+        <span>Summe</span>
+        <strong>${fmtEur(kmCents + extra)}</strong>
+        <small>inkl. ${fmtEur(Math.round(rate * 100))} pro km</small>
+      </div>
+      <dl class="sum-parts">
+        <div><dt>Fahrten</dt><dd>${totals.count}</dd></div>
+        <div><dt>Kilometer</dt><dd>${fmtKm(totals.km)}</dd></div>
+        <div><dt>Zusatzkosten</dt><dd>${fmtEur(extra)}</dd></div>
+      </dl>
+    </section>`;
 }
 
 function tripsPage({ user, month, trips, totals, rate, msg }) {
@@ -176,23 +182,29 @@ function tripsPage({ user, month, trips, totals, rate, msg }) {
       ${flash(msg)}
       <div class="monthnav">
         <a class="btn icon" href="/?month=${shiftMonth(month, -1)}" aria-label="Vormonat">${icon('left')}</a>
-        <h1>${monthLabel(month)}</h1>
+        <h1>${monthLabel(month).split(' ')[0]} <span>${month.slice(0, 4)}</span></h1>
         ${isCurrent ? html`<span class="btn icon disabled">${icon('right')}</span>` : html`<a class="btn icon" href="/?month=${shiftMonth(month, 1)}" aria-label="Nächster Monat">${icon('right')}</a>`}
       </div>
       ${totalsCard(totals, rate)}
       ${trips.length === 0
-        ? html`<div class="empty card"><p>Noch keine Fahrten in diesem Monat.</p><a class="btn primary" href="/trips/new">${icon('plus')} Fahrt eintragen</a></div>`
-        : html`<ul class="trips">${trips.map((t) => html`
+        ? html`<div class="empty"><p>Noch keine Fahrten in diesem Monat.</p><a class="btn primary" href="/trips/new">${icon('plus')} Fahrt eintragen</a></div>`
+        : html`<ol class="log">${trips.map((t) => html`
             <li>
-              <a class="trip card" href="/trips/${t.id}/edit">
-                <div class="trip-top"><span class="date">${fmtDate(t.date, true)}</span><span class="km">${fmtKm(t.km)}</span></div>
-                <div class="route">${t.start_place} <span class="arrow">${t.round_trip ? '⇄' : '→'}</span> ${t.destination}</div>
-                ${t.round_trip ? html`<div class="rt muted small">Hin- und Rückfahrt</div>` : ''}
-                <div class="reason">${t.reason}</div>
-                ${costLine(t) || t.receipt_count ? html`<div class="costs">${costLine(t) ? html`<span>${costLine(t)}</span>` : ''}${t.receipt_count ? html`<span class="clip">${icon('clip')}${t.receipt_count} ${t.receipt_count === 1 ? 'Beleg' : 'Belege'}</span>` : ''}</div>` : ''}
+              <a class="entry" href="/trips/${t.id}/edit">
+                <div class="day" aria-label="${fmtDate(t.date, true)}"><b>${Number(t.date.slice(8, 10))}</b><span>${WEEKDAYS[new Date(`${t.date}T12:00:00`).getDay()]}</span></div>
+                <div class="what">
+                  <div class="route">${t.start_place} <span class="arrow">${t.round_trip ? '⇄' : '→'}</span> ${t.destination}</div>
+                  <div class="reason">${t.reason}</div>
+                  ${t.round_trip || costLine(t) || t.receipt_count ? html`<div class="meta">${[
+                    t.round_trip ? html`<span>Hin und zurück</span>` : '',
+                    costLine(t) ? html`<span>${costLine(t)}</span>` : '',
+                    t.receipt_count ? html`<span class="clip">${icon('clip')}${t.receipt_count} ${t.receipt_count === 1 ? 'Beleg' : 'Belege'}</span>` : '',
+                  ]}</div>` : ''}
+                </div>
+                <div class="km">${fmtKm(t.km).replace(' km', '')}<small>km</small></div>
               </a>
             </li>`)}
-          </ul>`}`,
+          </ol>`}`,
   });
 }
 
@@ -209,7 +221,7 @@ function tripFormPage({ user, csrf, trip, error, locations, isEdit, receipts = [
     body: html`
       <h1>${isEdit ? 'Fahrt bearbeiten' : 'Neue Fahrt'}</h1>
       ${errorBox(error)}
-      <form method="post" action="${isEdit ? `/trips/${v.id}` : '/trips'}" class="card form" enctype="multipart/form-data">
+      <form method="post" action="${isEdit ? `/trips/${v.id}` : '/trips'}" class="form" enctype="multipart/form-data">
         ${csrfField(csrf)}
         <label>Datum
           <input type="date" name="date" value="${v.date || todayISO()}" max="${todayISO()}" required>
@@ -294,12 +306,13 @@ function accountPage({ user, csrf, msg, error }) {
     body: html`
       <h1>Mein Konto</h1>
       ${flash(msg)}${errorBox(error)}
-      <div class="card">
-        <p><strong>${user.name}</strong><br><span class="muted">${user.email}</span></p>
-        <p class="muted small">Rolle: ${user.isHR ? 'HR / Administrator' : 'Mitarbeiter'}</p>
-      </div>
+      <dl class="profile">
+        <div><dt>Name</dt><dd>${user.name}</dd></div>
+        <div><dt>E-Mail</dt><dd>${user.email}</dd></div>
+        <div><dt>Rolle</dt><dd>${user.isHR ? 'HR / Administrator' : 'Mitarbeiter'}</dd></div>
+      </dl>
       <h2>Passwort ändern</h2>
-      <form method="post" action="/account/password" class="card form">
+      <form method="post" action="/account/password" class="form">
         ${csrfField(csrf)}
         <label>Aktuelles Passwort <input type="password" name="current" required autocomplete="current-password"></label>
         <label>Neues Passwort <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
