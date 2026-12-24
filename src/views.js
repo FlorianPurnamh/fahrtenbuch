@@ -176,19 +176,22 @@ function tripsPage({ user, month, trips, totals, rate, msg }) {
             <li>
               <a class="trip card" href="/trips/${t.id}/edit">
                 <div class="trip-top"><span class="date">${fmtDate(t.date, true)}</span><span class="km">${fmtKm(t.km)}</span></div>
-                <div class="route">${t.start_place} <span class="arrow">→</span> ${t.destination}</div>
+                <div class="route">${t.start_place} <span class="arrow">${t.round_trip ? '⇄' : '→'}</span> ${t.destination}</div>
+                ${t.round_trip ? html`<div class="rt muted small">Hin- und Rückfahrt</div>` : ''}
                 <div class="reason">${t.reason}</div>
                 ${costLine(t) || t.receipt_count ? html`<div class="costs">${costLine(t) ? html`<span>${costLine(t)}</span>` : ''}${t.receipt_count ? html`<span class="clip">${icon('clip')}${t.receipt_count} ${t.receipt_count === 1 ? 'Beleg' : 'Belege'}</span>` : ''}</div>` : ''}
               </a>
             </li>`)}
-          </ul>`}
-      <a class="fab" href="/trips/new" aria-label="Neue Fahrt">${icon('plus')}</a>`,
+          </ul>`}`,
   });
 }
 
 // ---------- Mitarbeiter: Fahrt erfassen / bearbeiten ----------
 function tripFormPage({ user, csrf, trip, error, locations, isEdit, receipts = [] }) {
   const v = trip || {};
+  const rt = Boolean(v.round_trip);
+  // Beim Bearbeiten einer Hin- und Rückfahrt die einfache Strecke anzeigen
+  const kmValue = v.kmInput ?? (v.km != null ? String(rt ? Math.round(v.km * 5) / 10 : v.km).replace('.', ',') : '');
   return layout({
     title: isEdit ? 'Fahrt bearbeiten' : 'Neue Fahrt',
     user,
@@ -214,9 +217,12 @@ function tripFormPage({ user, csrf, trip, error, locations, isEdit, receipts = [
         <label>Grund der Fahrt
           <input name="reason" value="${v.reason || ''}" placeholder="z. B. Warenlieferung, Schulung …" required maxlength="500">
         </label>
-        <label>Gefahrene Kilometer
-          <div class="suffix"><input name="km" value="${v.kmInput ?? (v.km != null ? String(v.km).replace('.', ',') : '')}" inputmode="decimal" placeholder="0" required autocomplete="off"><span>km</span></div>
-          <small class="muted">Gesamtstrecke – bei Hin- und Rückfahrt bitte beides addieren.</small>
+        <label><span data-km-label>${rt ? 'Kilometer (einfache Strecke)' : 'Gefahrene Kilometer'}</span>
+          <div class="suffix"><input name="km" value="${kmValue}" inputmode="decimal" placeholder="0" required autocomplete="off" data-km><span>km</span></div>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="round_trip" value="1" data-round-trip ${rt ? raw('checked') : ''}>
+          <span>Hin- und Rückfahrt<small class="muted" data-km-hint>${rt ? 'Die Strecke wird verdoppelt.' : 'Einfache Strecke eingeben – wird verdoppelt.'}</small></span>
         </label>
 
         <fieldset>
@@ -345,7 +351,7 @@ function hrTripsPage({ user, filters, users, trips, totals, rate, limited }) {
               <td class="nowrap">${fmtDate(t.date)}</td>
               <td>${t.user_name}</td>
               <td>${t.start_place}</td>
-              <td>${t.destination}</td>
+              <td>${t.destination}${t.round_trip ? html` <span class="muted small nowrap">(hin &amp; zurück)</span>` : ''}</td>
               <td>${t.reason}</td>
               <td class="r nowrap">${fmtKm(t.km)}</td>
               <td class="r nowrap">${t.toll_cents ? fmtEur(t.toll_cents) : '–'}</td>

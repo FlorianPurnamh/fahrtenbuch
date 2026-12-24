@@ -97,3 +97,21 @@ document.addEventListener('change', async (e) => {
     if (submit) submit.disabled = false;
   }
 });
+
+// Hin- und Rückfahrt: Beschriftung und Hinweis live anpassen
+function updateRoundTrip(form) {
+  const box = form.querySelector('[data-round-trip]');
+  if (!box) return;
+  const label = form.querySelector('[data-km-label]');
+  const hint = form.querySelector('[data-km-hint]');
+  let raw = (form.querySelector('[data-km]').value || '').trim();
+  raw = raw.includes(',') && raw.includes('.') ? raw.replace(/\./g, '').replace(',', '.') : raw.replace(',', '.');
+  const km = parseFloat(raw);
+  label.textContent = box.checked ? 'Kilometer (einfache Strecke)' : 'Gefahrene Kilometer';
+  if (!box.checked) hint.textContent = 'Einfache Strecke eingeben – wird verdoppelt.';
+  else if (km > 0) hint.textContent = `Gespeichert werden ${String(Math.round(km * 10) / 10 * 2).replace('.', ',')} km (hin und zurück).`;
+  else hint.textContent = 'Die Strecke wird verdoppelt.';
+}
+document.addEventListener('input', (e) => { if (e.target.matches('[data-km]')) updateRoundTrip(e.target.form); });
+document.addEventListener('change', (e) => { if (e.target.matches('[data-round-trip]')) updateRoundTrip(e.target.form); });
+document.querySelectorAll('form').forEach(updateRoundTrip);

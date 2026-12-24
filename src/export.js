@@ -46,6 +46,7 @@ async function buildWorkbook({ trips, rate, from, to }) {
     { header: 'Gesamt', key: 'total', width: 13, style: { numFmt: EUR } },
     { header: 'Belege', key: 'receipts', width: 8 },
     { header: 'Fahrt-Nr.', key: 'tripNo', width: 10 },
+    { header: 'Hin- und Rückfahrt', key: 'roundTrip', width: 18 },
   ];
   styleHeader(ws.getRow(1));
 
@@ -69,6 +70,7 @@ async function buildWorkbook({ trips, rate, from, to }) {
       otherNote: t.other_note,
       receipts: (t.receipt_ids || []).length,
       tripNo: t.id,
+      roundTrip: t.round_trip ? 'Ja' : '',
     });
     const r = row.number;
     row.getCell('total').value = {
@@ -80,7 +82,7 @@ async function buildWorkbook({ trips, rate, from, to }) {
   const first = 2;
   const last = ws.rowCount;
   if (trips.length) {
-    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: last, column: 15 } };
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: last, column: 16 } };
     const sumRow = ws.addRow({ name: 'Summe' });
     for (const col of ['G', 'H', 'I', 'J', 'K', 'M']) {
       const cell = sumRow.getCell(col);

@@ -63,6 +63,11 @@ db.exec(`
   INSERT OR IGNORE INTO settings (key, value) VALUES ('km_rate', '0.30');
 `);
 
+// Migration: Hin- und Rückfahrt (km enthält immer die Gesamtstrecke)
+if (!db.prepare('PRAGMA table_info(trips)').all().some((c) => c.name === 'round_trip')) {
+  db.exec('ALTER TABLE trips ADD COLUMN round_trip INTEGER NOT NULL DEFAULT 0');
+}
+
 function getSetting(key) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
   return row ? row.value : null;

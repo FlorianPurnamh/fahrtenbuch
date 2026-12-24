@@ -198,6 +198,7 @@ function parseTripForm(body) {
     tollInput: String(body.toll || '').trim(),
     parkingInput: String(body.parking || '').trim(),
     otherInput: String(body.other || '').trim(),
+    round_trip: body.round_trip === '1',
   };
   const km = parseDecimal(values.kmInput);
   const toll = parseDecimal(values.tollInput);
@@ -220,7 +221,9 @@ function parseTripForm(body) {
       start_place: values.start_place,
       destination: values.destination,
       reason: values.reason,
-      km: Math.round(km * 10) / 10,
+      // Bei Hin- und Rückfahrt wird die einfache Strecke eingegeben und verdoppelt gespeichert
+      km: Math.round(km * 10) / 10 * (values.round_trip ? 2 : 1),
+      round_trip: values.round_trip ? 1 : 0,
       toll_cents: Math.round(toll * 100),
       parking_cents: Math.round(parking * 100),
       other_cents: Math.round(other * 100),
@@ -241,8 +244,8 @@ app.post('/trips', auth.requireLogin, uploadReceipts, auth.csrfAfterUpload, (req
   if (error) {
     return res.status(400).send(views.tripFormPage({ user: req.user, csrf: req.csrf, trip: values, error, locations: recentLocations(req.user.id) }));
   }
-  const { lastInsertRowid } = db.prepare(`INSERT INTO trips (user_id, date, start_place, destination, reason, km, toll_cents, parking_cents, other_cents, other_note)
-    VALUES (@user_id, @date, @start_place, @destination, @reason, @km, @toll_cents, @parking_cents, @other_cents, @other_note)`)
+  const { lastInsertRowid } = db.prepare(`INSERT INTO trips (user_id, date, start_place, destination, reason, km, round_trip, toll_cents, parking_cents, other_cents, other_note)
+    VALUES (@user_id, @date, @start_place, @destination, @reason, @km, @round_trip, @toll_cents, @parking_cents, @other_cents, @other_note)`)
     .run({ ...trip, user_id: req.user.id });
   saveReceipts(lastInsertRowid, req.files);
   res.redirect(`/?month=${trip.date.slice(0, 7)}&ok=saved`);
@@ -273,7 +276,7 @@ app.post('/trips/:id', auth.requireLogin, uploadReceipts, auth.csrfAfterUpload, 
       locations: recentLocations(req.user.id), receipts: current,
     }));
   }
-  db.prepare(`UPDATE trips SET date=@date, start_place=@start_place, destination=@destination, reason=@reason, km=@km,
+  db.prepare(`UPDATE trips SET date=@date, start_place=@start_place, destination=@destination, reason=@reason, km=@km, round_trip=@round_trip,
     toll_cents=@toll_cents, parking_cents=@parking_cents, other_cents=@other_cents, other_note=@other_note, updated_at=datetime('now')
     WHERE id=@id AND user_id=@user_id`).run({ ...trip, id: existing.id, user_id: req.user.id });
   const toRemove = current.filter((r) => removeIds.has(r.id));
