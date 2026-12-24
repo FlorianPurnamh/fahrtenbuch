@@ -11,7 +11,7 @@
   --line-strong: #b9b9b4;
   --paper: #f4f4f1;        /* leicht warmes Grau für Flächen */
   --bg: #ffffff;
-  --radius: 6px;
+  --radius: 12px;
   --nav-h: 64px;
 }
 * { box-sizing: border-box; }
@@ -64,14 +64,14 @@ svg.i { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-widt
 }
 .tabbar a.on { color: var(--ink); font-weight: 600; }
 .tabbar a.add .plus {
-  background: var(--ink); color: #fff; border-radius: var(--radius);
-  width: 40px; height: 32px; display: grid; place-items: center;
+  background: var(--ink); color: #fff; border-radius: 16px;
+  width: 46px; height: 32px; display: grid; place-items: center;
 }
 .tabbar a.add .plus svg.i { width: 20px; height: 20px; stroke-width: 2.4; }
 
 /* Flächen (v. a. HR) */
 .card {
-  background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
+  background: #fff; border: 1px solid var(--line); border-radius: 16px;
   padding: 16px; margin-bottom: 14px;
 }
 .narrow { max-width: 560px; }
@@ -115,7 +115,7 @@ legend + * { clear: both; }
 .route-fields { position: relative; }
 .route-fields .swap {
   position: absolute; right: 8px; top: 50%; transform: translateY(-50%); z-index: 2;
-  width: 38px; height: 38px; border-radius: var(--radius); border: 1px solid var(--line-strong);
+  width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line-strong);
   background: #fff; color: var(--ink); cursor: pointer; display: grid; place-items: center; padding: 0;
 }
 .route-fields .swap svg.i { width: 18px; height: 18px; }
@@ -132,17 +132,17 @@ legend + * { clear: both; }
 .btn.primary { background: var(--ink); color: #fff; }
 .btn.primary:active { background: #000; }
 .btn.block { display: flex; width: 100%; margin-top: 8px; }
-.btn.big { min-height: 56px; font-size: 1.1rem; margin-top: 20px; }
+.btn.big { min-height: 56px; font-size: 1.1rem; margin-top: 20px; border-radius: 14px; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); text-decoration: underline; }
-.btn.icon { min-height: 44px; width: 44px; padding: 0; border-color: var(--line-strong); }
+.btn.icon { min-height: 44px; width: 44px; padding: 0; border-color: var(--line-strong); border-radius: 50%; }
 .btn.disabled { opacity: .3; pointer-events: none; }
 .btn:disabled { opacity: .6; }
 .danger-link { background: none; border: 0; color: var(--ink); text-decoration: underline; margin-top: 12px; font: inherit; cursor: pointer; }
 
 /* Meldungen */
-.flash { padding: 12px 14px; margin-bottom: 18px; display: flex; gap: 10px; align-items: flex-start; border-left: 4px solid var(--ink); background: var(--paper); }
+.flash { padding: 12px 14px; margin-bottom: 18px; border-radius: 12px; display: flex; gap: 10px; align-items: flex-start; background: var(--paper); }
 .flash svg.i { flex: none; width: 20px; height: 20px; margin-top: 1px; }
-.flash.err { background: var(--ink); color: #fff; border-left-color: #000; }
+.flash.err { background: var(--ink); color: #fff; }
 
 /* Login */
 .auth { max-width: 420px; margin: 8vh auto 0; }
@@ -201,7 +201,7 @@ legend + * { clear: both; }
 .receipt.removed img { opacity: .25; }
 .upload {
   display: flex; align-items: center; justify-content: center; gap: 10px;
-  border: 1px dashed var(--ink); border-radius: var(--radius); padding: 16px; margin-top: 6px;
+  border: 1px dashed var(--ink); border-radius: 14px; padding: 16px; margin-top: 6px;
   font-weight: 600; cursor: pointer; background: #fff;
 }
 .upload input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
@@ -229,9 +229,9 @@ details[open] summary { margin-bottom: 12px; }
 .userlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
 .userlist .card { margin: 0; }
 .user.inactive { opacity: .55; }
-.badge { display: inline-block; font-size: .72rem; padding: 2px 7px; border-radius: 3px; background: var(--ink); color: #fff; font-weight: 600; vertical-align: middle; }
+.badge { display: inline-block; font-size: .72rem; padding: 2px 9px; border-radius: 999px; background: var(--ink); color: #fff; font-weight: 600; vertical-align: middle; }
 .badge.grey { background: var(--paper); color: var(--muted); border: 1px solid var(--line); }
-.meter { height: 8px; background: var(--paper); border: 1px solid var(--line); overflow: hidden; margin: 8px 0 4px; }
+.meter { height: 8px; background: var(--paper); border: 1px solid var(--line); border-radius: 99px; overflow: hidden; margin: 8px 0 4px; }
 .meter > div { height: 100%; background: var(--ink); }
 
 /* ---------- Fahrtenübersicht im iOS-Stil (gruppierte Liste) ---------- */
