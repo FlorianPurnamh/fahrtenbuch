@@ -23,7 +23,7 @@ function styleHeader(row) {
  * Blatt 1 „Fahrten“: jede Fahrt eine Zeile, Summenzeile mit Formeln.
  * Blatt 2 „Zusammenfassung“: Summen pro Mitarbeiter.
  */
-async function buildWorkbook({ trips, rate, from, to }) {
+async function buildWorkbook({ trips, from, to }) {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Fahrtenbuch';
   wb.created = new Date();
@@ -47,11 +47,12 @@ async function buildWorkbook({ trips, rate, from, to }) {
     { header: 'Belege', key: 'receipts', width: 8 },
     { header: 'Fahrt-Nr.', key: 'tripNo', width: 10 },
     { header: 'Hin- und Rückfahrt', key: 'roundTrip', width: 18 },
+    { header: 'Satz €/km', key: 'rate', width: 11, style: { numFmt: '0.00' } },
   ];
   styleHeader(ws.getRow(1));
 
   for (const t of trips) {
-    const kmCost = Math.round(t.km * rate * 100) / 100;
+    const kmCost = Math.round(t.km * t.km_rate * 100) / 100;
     const toll = t.toll_cents / 100;
     const parking = t.parking_cents / 100;
     const other = t.other_cents / 100;
@@ -71,6 +72,7 @@ async function buildWorkbook({ trips, rate, from, to }) {
       receipts: (t.receipt_ids || []).length,
       tripNo: t.id,
       roundTrip: t.round_trip ? 'Ja' : '',
+      rate: t.km_rate,
     });
     const r = row.number;
     row.getCell('total').value = {
@@ -82,7 +84,7 @@ async function buildWorkbook({ trips, rate, from, to }) {
   const first = 2;
   const last = ws.rowCount;
   if (trips.length) {
-    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: last, column: 16 } };
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: last, column: 17 } };
     const sumRow = ws.addRow({ name: 'Summe' });
     for (const col of ['G', 'H', 'I', 'J', 'K', 'M']) {
       const cell = sumRow.getCell(col);
@@ -102,7 +104,10 @@ async function buildWorkbook({ trips, rate, from, to }) {
   sum.getCell('A1').value = 'Fahrtkosten-Abrechnung';
   sum.getCell('A1').font = { bold: true, size: 14 };
   sum.getCell('A2').value = `Zeitraum: ${fmtDate(from)} – ${fmtDate(to)}`;
-  sum.getCell('A3').value = `Kilometerpauschale: ${rate.toFixed(2).replace('.', ',')} €/km`;
+  const rates = [...new Set(trips.map((t) => t.km_rate))].sort((a, b) => a - b).map((r) => r.toFixed(2).replace('.', ','));
+  sum.getCell('A3').value = rates.length > 1
+    ? `Kilometerpauschale: ${rates.join(' / ')} €/km (je nach Fahrt, siehe Spalte „Satz €/km“)`
+    : `Kilometerpauschale: ${rates[0] || '–'} €/km`;
   sum.getCell('A4').value = `Exportiert am: ${new Date().toLocaleString('de-DE', { timeZone: process.env.TZ || 'Europe/Rome' })}`;
 
   const headerRowNo = 6;
@@ -117,7 +122,7 @@ async function buildWorkbook({ trips, rate, from, to }) {
     if (!u) { u = { name: t.user_name, email: t.user_email, count: 0, km: 0, kmCost: 0, toll: 0, parking: 0, other: 0 }; byUser.set(t.user_id, u); }
     u.count++;
     u.km += t.km;
-    u.kmCost += Math.round(t.km * rate * 100) / 100;
+    u.kmCost += Math.round(t.km * t.km_rate * 100) / 100;
     u.toll += t.toll_cents / 100;
     u.parking += t.parking_cents / 100;
     u.other += t.other_cents / 100;

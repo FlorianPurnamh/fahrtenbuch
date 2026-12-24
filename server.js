@@ -10,7 +10,7 @@ const auth = require('./src/auth');
 const views = require('./src/views');
 const { buildWorkbook } = require('./src/export');
 const {
-  todayISO, isValidDate, isValidMonth, parseDecimal, monthBounds, shiftMonth,
+  todayISO, isValidDate, isValidMonth, parseDecimal, monthBounds, shiftMonth, monthLabel,
 } = require('./src/util');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -163,7 +163,12 @@ app.post('/register', (req, res) => {
 
 // ===================== Mitarbeiter: Fahrten =====================
 const TOTALS_SQL = `COUNT(*) AS count, COALESCE(SUM(km),0) AS km, COALESCE(SUM(toll_cents),0) AS toll,
-  COALESCE(SUM(parking_cents),0) AS parking, COALESCE(SUM(other_cents),0) AS other`;
+  COALESCE(SUM(parking_cents),0) AS parking, COALESCE(SUM(other_cents),0) AS other,
+  COALESCE(SUM(ROUND(km * km_rate * 100)),0) AS km_cents, MIN(km_rate) AS rate_min, MAX(km_rate) AS rate_max`;
+
+// Abgerechnete Monate: Fahrten darin können nicht mehr angelegt, geändert oder gelöscht werden
+const lockedMonth = (date) => db.prepare('SELECT * FROM locked_months WHERE month = ?').get(String(date).slice(0, 7));
+const lockedMsg = (date) => `${monthLabel(date.slice(0, 7))} ist bereits abgerechnet und gesperrt. Falls etwas geändert werden muss, bitte bei HR melden.`;
 
 app.get('/', auth.requireLogin, (req, res) => {
   const current = todayISO().slice(0, 7);
@@ -174,7 +179,7 @@ app.get('/', auth.requireLogin, (req, res) => {
     FROM trips t WHERE t.user_id = ? AND t.date BETWEEN ? AND ? ORDER BY t.date DESC, t.id DESC`)
     .all(req.user.id, from, to);
   const totals = db.prepare(`SELECT ${TOTALS_SQL} FROM trips WHERE user_id = ? AND date BETWEEN ? AND ?`).get(req.user.id, from, to);
-  res.send(views.tripsPage({ user: req.user, month, trips, totals, rate: getKmRate(), msg: req.query.ok }));
+  res.send(views.tripsPage({ user: req.user, month, trips, totals, rate: getKmRate(), locked: !!lockedMonth(month), msg: req.query.ok }));
 });
 
 function recentLocations(userId) {
@@ -240,13 +245,14 @@ app.post('/trips', auth.requireLogin, uploadReceipts, auth.csrfAfterUpload, (req
   const parsed = parseTripForm(req.body);
   const { trip, values } = parsed;
   let error = parsed.error || checkReceiptFiles(req.files);
+  if (!error && lockedMonth(trip.date)) error = lockedMsg(trip.date);
   if (error && req.files && req.files.length) error += ' Bitte die Belege erneut auswählen.';
   if (error) {
     return res.status(400).send(views.tripFormPage({ user: req.user, csrf: req.csrf, trip: values, error, locations: recentLocations(req.user.id) }));
   }
-  const { lastInsertRowid } = db.prepare(`INSERT INTO trips (user_id, date, start_place, destination, reason, km, round_trip, toll_cents, parking_cents, other_cents, other_note)
-    VALUES (@user_id, @date, @start_place, @destination, @reason, @km, @round_trip, @toll_cents, @parking_cents, @other_cents, @other_note)`)
-    .run({ ...trip, user_id: req.user.id });
+  const { lastInsertRowid } = db.prepare(`INSERT INTO trips (user_id, date, start_place, destination, reason, km, round_trip, toll_cents, parking_cents, other_cents, other_note, km_rate)
+    VALUES (@user_id, @date, @start_place, @destination, @reason, @km, @round_trip, @toll_cents, @parking_cents, @other_cents, @other_note, @km_rate)`)
+    .run({ ...trip, user_id: req.user.id, km_rate: getKmRate() });
   saveReceipts(lastInsertRowid, req.files);
   res.redirect(`/?month=${trip.date.slice(0, 7)}&ok=saved`);
 });
@@ -256,12 +262,13 @@ const ownTrip = (req) => db.prepare('SELECT * FROM trips WHERE id = ? AND user_i
 app.get('/trips/:id/edit', auth.requireLogin, (req, res) => {
   const trip = ownTrip(req);
   if (!trip) return res.status(404).send('Fahrt nicht gefunden.');
-  res.send(views.tripFormPage({ user: req.user, csrf: req.csrf, trip, isEdit: true, locations: recentLocations(req.user.id), receipts: receiptsOfTrip(trip.id) }));
+  res.send(views.tripFormPage({ user: req.user, csrf: req.csrf, trip, isEdit: true, locked: !!lockedMonth(trip.date), locations: recentLocations(req.user.id), receipts: receiptsOfTrip(trip.id) }));
 });
 
 app.post('/trips/:id', auth.requireLogin, uploadReceipts, auth.csrfAfterUpload, (req, res) => {
   const existing = ownTrip(req);
   if (!existing) return res.status(404).send('Fahrt nicht gefunden.');
+  if (lockedMonth(existing.date)) return res.redirect(`/trips/${existing.id}/edit`);
   const parsed = parseTripForm(req.body);
   const { trip, values } = parsed;
   const current = receiptsOfTrip(existing.id);
@@ -269,6 +276,7 @@ app.post('/trips/:id', auth.requireLogin, uploadReceipts, auth.csrfAfterUpload, 
   const remaining = current.filter((r) => !removeIds.has(r.id)).length;
   let error = parsed.error || checkReceiptFiles(req.files);
   if (!error && remaining + (req.files || []).length > MAX_RECEIPTS_PER_TRIP) error = `Höchstens ${MAX_RECEIPTS_PER_TRIP} Belege pro Fahrt.`;
+  if (!error && lockedMonth(trip.date)) error = lockedMsg(trip.date);
   if (error && req.files && req.files.length) error += ' Bitte die Belege erneut auswählen.';
   if (error) {
     return res.status(400).send(views.tripFormPage({
@@ -291,6 +299,7 @@ app.post('/trips/:id', auth.requireLogin, uploadReceipts, auth.csrfAfterUpload, 
 app.post('/trips/:id/delete', auth.requireLogin, (req, res) => {
   const existing = ownTrip(req);
   if (!existing) return res.status(404).send('Fahrt nicht gefunden.');
+  if (lockedMonth(existing.date)) return res.redirect(`/trips/${existing.id}/edit`);
   const files = receiptsOfTrip(existing.id);
   db.prepare('DELETE FROM trips WHERE id = ? AND user_id = ?').run(existing.id, req.user.id);
   deleteReceiptFiles(files);
@@ -366,6 +375,7 @@ app.get('/hr', auth.requireHR, (req, res) => {
   const { trips, totals } = hrQuery(filters, LIMIT);
   res.send(views.hrTripsPage({
     user: req.user, filters, users: allUsers(), trips, totals, rate: getKmRate(), limited: totals.count > LIMIT,
+    lockedMonths: new Set(db.prepare('SELECT month FROM locked_months').all().map((r) => r.month)),
   }));
 });
 
@@ -373,7 +383,7 @@ app.get('/hr/export.xlsx', auth.requireHR, async (req, res, next) => {
   try {
     const filters = hrFilters(req.query);
     const { trips } = hrQuery(filters);
-    const buf = await buildWorkbook({ trips, rate: getKmRate(), from: filters.from, to: filters.to });
+    const buf = await buildWorkbook({ trips, from: filters.from, to: filters.to });
     let suffix = '';
     if (filters.userId) {
       const u = db.prepare('SELECT name FROM users WHERE id = ?').get(filters.userId);
@@ -413,6 +423,30 @@ app.get('/hr/belege.zip', auth.requireHR, (req, res, next) => {
     zip.file(path.join(receiptDir, path.basename(r.file)), { name: `${t.date}_${safe(t.user_name)}_Fahrt-${t.id}_Beleg-${n}.${r.file.split('.').pop()}` });
   }
   zip.finalize();
+});
+
+// ---------- HR: Monatsabschluss ----------
+app.get('/hr/months', auth.requireHR, (req, res) => {
+  const current = todayISO().slice(0, 7);
+  const first = db.prepare('SELECT MIN(date) AS d FROM trips').get().d;
+  let start = first ? first.slice(0, 7) : current;
+  if (start < shiftMonth(current, -23)) start = shiftMonth(current, -23);
+  if (start > current) start = current;
+  const stats = new Map(db.prepare(`SELECT substr(date, 1, 7) AS month, ${TOTALS_SQL} FROM trips GROUP BY month`).all().map((r) => [r.month, r]));
+  const locks = new Map(db.prepare('SELECT * FROM locked_months').all().map((r) => [r.month, r]));
+  const months = [];
+  for (let m = current; m >= start; m = shiftMonth(m, -1)) {
+    months.push({ month: m, stats: stats.get(m) || { count: 0, km: 0, toll: 0, parking: 0, other: 0, km_cents: 0 }, lock: locks.get(m) || null });
+  }
+  res.send(views.hrMonthsPage({ user: req.user, csrf: req.csrf, months, current, msg: req.query.ok }));
+});
+
+app.post('/hr/months/:month/:action(lock|unlock)', auth.requireHR, (req, res) => {
+  const { month, action } = req.params;
+  if (!isValidMonth(month) || month > todayISO().slice(0, 7)) return res.status(400).send('Ungültiger Monat.');
+  if (action === 'lock') db.prepare('INSERT OR IGNORE INTO locked_months (month, locked_by) VALUES (?, ?)').run(month, req.user.name);
+  else db.prepare('DELETE FROM locked_months WHERE month = ?').run(month);
+  res.redirect(`/hr/months?ok=${action === 'lock' ? 'locked' : 'unlocked'}`);
 });
 
 app.get('/hr/users', auth.requireHR, (req, res) => {

@@ -29,6 +29,8 @@ const ICONS = {
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   clip: '<path d="M20 11.5l-8 8a5 5 0 01-7-7l8.5-8.5a3.3 3.3 0 014.7 4.7L9.7 17.2a1.7 1.7 0 01-2.4-2.4L15 7"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 018 0v3"/>',
+  unlock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 017.7-1.5"/>',
 };
 const icon = (name) => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`);
 
@@ -41,6 +43,8 @@ const MESSAGES = {
   userupdated: 'Mitarbeiter aktualisiert.',
   pwreset: 'Passwort zurückgesetzt.',
   settings: 'Einstellungen gespeichert.',
+  locked: 'Monat abgeschlossen. Die Fahrten können jetzt nicht mehr geändert werden.',
+  unlocked: 'Monat wieder geöffnet.',
 };
 
 // ---------- Grundgerüst ----------
@@ -154,15 +158,23 @@ function costLine(t) {
   return parts.join(' · ');
 }
 
+/** „0,30 € pro km“ – oder eine Spanne, wenn im Zeitraum verschiedene Sätze galten */
+function rateText(totals, fallback) {
+  const lo = totals.rate_min ?? fallback;
+  const hi = totals.rate_max ?? fallback;
+  const f = (r) => fmtEur(Math.round(r * 100));
+  return lo === hi ? `${f(lo)} pro km` : `${f(lo)} bis ${f(hi)} pro km (je nach Fahrt)`;
+}
+
 function totalsCard(totals, rate) {
-  const kmCents = Math.round(totals.km * rate * 100);
+  const kmCents = totals.km_cents;
   const extra = totals.toll + totals.parking + totals.other;
   return html`
     <section class="summary">
       <div class="sum-total">
         <span>Summe</span>
         <strong>${fmtEur(kmCents + extra)}</strong>
-        <small>inkl. ${fmtEur(Math.round(rate * 100))} pro km</small>
+        <small>inkl. ${rateText(totals, rate)}</small>
       </div>
       <dl class="sum-parts">
         <div><dt>Fahrten</dt><dd>${totals.count}</dd></div>
@@ -172,10 +184,10 @@ function totalsCard(totals, rate) {
     </section>`;
 }
 
-function tripsPage({ user, month, trips, totals, rate, msg }) {
+function tripsPage({ user, month, trips, totals, rate, locked, msg }) {
   const isCurrent = month === todayISO().slice(0, 7);
   const monthName = monthLabel(month).split(' ')[0];
-  const kmCents = Math.round(totals.km * rate * 100);
+  const kmCents = totals.km_cents;
   const extra = totals.toll + totals.parking + totals.other;
   return layout({
     title: 'Meine Fahrten',
@@ -200,11 +212,12 @@ function tripsPage({ user, month, trips, totals, rate, msg }) {
           <div><b>${fmtKm(totals.km)}</b><span>Kilometer</span></div>
           <div><b>${fmtEur(extra)}</b><span>Zusatzkosten</span></div>
         </div>
-        <small>inkl. Kilometerpauschale ${fmtEur(Math.round(rate * 100))} pro km</small>
+        <small>inkl. Kilometerpauschale ${rateText(totals, rate)}</small>
       </section>
+      ${locked ? html`<p class="locknote">${icon('lock')}<span><b>Abgerechnet.</b> Die Fahrten dieses Monats können nicht mehr geändert werden.</span></p>` : ''}
 
       ${trips.length === 0
-        ? html`<section class="tile emptytile"><p>Noch keine Fahrten in diesem Monat.</p><a class="btn primary" href="/trips/new">${icon('plus')} Fahrt eintragen</a></section>`
+        ? html`<section class="tile emptytile"><p>Noch keine Fahrten in diesem Monat.</p>${locked ? '' : html`<a class="btn primary" href="/trips/new">${icon('plus')} Fahrt eintragen</a>`}</section>`
         : html`<h2 class="grouphead">${trips.length} ${trips.length === 1 ? 'Fahrt' : 'Fahrten'}</h2>
           <ul class="group">${trips.map((t) => html`
             <li>
@@ -227,7 +240,7 @@ function tripsPage({ user, month, trips, totals, rate, msg }) {
 }
 
 // ---------- Mitarbeiter: Fahrt erfassen / bearbeiten ----------
-function tripFormPage({ user, csrf, trip, error, locations, isEdit, receipts = [] }) {
+function tripFormPage({ user, csrf, trip, error, locations, isEdit, locked = false, receipts = [] }) {
   const v = trip || {};
   const rt = Boolean(v.round_trip);
   // Beim Bearbeiten einer Hin- und Rückfahrt die einfache Strecke anzeigen
@@ -237,10 +250,12 @@ function tripFormPage({ user, csrf, trip, error, locations, isEdit, receipts = [
     user,
     active: isEdit ? 'trips' : 'new',
     body: html`
-      <h1>${isEdit ? 'Fahrt bearbeiten' : 'Neue Fahrt'}</h1>
+      <h1>${locked ? 'Fahrt ansehen' : isEdit ? 'Fahrt bearbeiten' : 'Neue Fahrt'}</h1>
+      ${locked ? html`<p class="locknote">${icon('lock')}<span><b>${monthLabel(v.date.slice(0, 7))} ist abgerechnet.</b> Diese Fahrt kann nicht mehr geändert werden. Falls etwas nicht stimmt, bitte bei HR melden.</span></p>` : ''}
       ${errorBox(error)}
       <form method="post" action="${isEdit ? `/trips/${v.id}` : '/trips'}" class="form" enctype="multipart/form-data">
         ${csrfField(csrf)}
+        <fieldset class="plain" ${locked ? raw('disabled') : ''}>
         <label>Datum
           <input type="date" name="date" value="${v.date || todayISO()}" max="${todayISO()}" required>
         </label>
@@ -248,7 +263,7 @@ function tripFormPage({ user, csrf, trip, error, locations, isEdit, receipts = [
           <label>Von
             <input name="start_place" value="${v.start_place || ''}" list="places" placeholder="z. B. Zentrallager Lana" required maxlength="200" autocomplete="off">
           </label>
-          <button type="button" class="swap" data-swap aria-label="Von und Nach tauschen" title="Tauschen">${icon('swap')}</button>
+          ${locked ? '' : html`<button type="button" class="swap" data-swap aria-label="Von und Nach tauschen" title="Tauschen">${icon('swap')}</button>`}
           <label>Nach
             <input name="destination" value="${v.destination || ''}" list="places" placeholder="z. B. Naturalia Bozen" required maxlength="200" autocomplete="off">
           </label>
@@ -294,20 +309,24 @@ function tripFormPage({ user, csrf, trip, error, locations, isEdit, receipts = [
           ${receipts.length ? html`<div class="receipts">${receipts.map((r) => html`
             <div class="receipt" data-receipt>
               <a href="/belege/${r.id}" target="_blank" rel="noopener"><img src="/belege/${r.id}" alt="Beleg" loading="lazy"></a>
-              <label class="rm"><input type="checkbox" name="remove_receipt" value="${r.id}" data-remove> entfernen</label>
+              ${locked ? '' : html`<label class="rm"><input type="checkbox" name="remove_receipt" value="${r.id}" data-remove> entfernen</label>`}
             </div>`)}</div>` : ''}
+          ${locked ? (receipts.length ? '' : html`<p class="muted small">Keine Belege.</p>`) : html`
           <label class="upload">
             ${icon('camera')} Beleg fotografieren oder auswählen
             <input type="file" name="belege" accept="image/*" multiple data-receipt-input>
           </label>
           <div class="upload-status" data-upload-status></div>
-          <div class="receipts" data-receipt-preview></div>
+          <div class="receipts" data-receipt-preview></div>`}
+        </fieldset>
         </fieldset>
 
-        <button class="btn primary block big">Speichern</button>
-        <a class="btn block ghost" href="/">Abbrechen</a>
+        ${locked
+          ? html`<a class="btn primary block big" href="/?month=${v.date.slice(0, 7)}">Zurück zur Übersicht</a>`
+          : html`<button class="btn primary block big">Speichern</button>
+        <a class="btn block ghost" href="/">Abbrechen</a>`}
       </form>
-      ${isEdit ? html`
+      ${isEdit && !locked ? html`
         <form method="post" action="/trips/${v.id}/delete" data-confirm="Diese Fahrt wirklich löschen?" class="center">
           ${csrfField(csrf)}
           <button class="btn danger-link">Fahrt löschen</button>
@@ -348,13 +367,15 @@ function hrTabs(active) {
   return html`
     <div class="subtabs">
       <a href="/hr" class="${active === 'trips' ? 'on' : ''}">Fahrten &amp; Export</a>
+      <a href="/hr/months" class="${active === 'months' ? 'on' : ''}">Abrechnung</a>
       <a href="/hr/users" class="${active === 'users' ? 'on' : ''}">Mitarbeiter</a>
       <a href="/hr/settings" class="${active === 'settings' ? 'on' : ''}">Einstellungen</a>
     </div>`;
 }
 
-function hrTripsPage({ user, filters, users, trips, totals, rate, limited }) {
-  const qs = new URLSearchParams({ from: filters.from, to: filters.to, ...(filters.userId ? { user: filters.userId } : {}) });
+function hrTripsPage({ user, filters, users, trips, totals, rate, limited, lockedMonths = new Set() }) {
+  const selUser = users.find((u) => String(u.id) === String(filters.userId));
+  const keep = filters.userId ? { user: filters.userId } : {};
   return layout({
     title: 'HR – Fahrten',
     user,
@@ -363,7 +384,7 @@ function hrTripsPage({ user, filters, users, trips, totals, rate, limited }) {
     body: html`
       ${hrTabs('trips')}
       <h1>Alle Fahrten</h1>
-      <form method="get" action="/hr" class="card filters">
+      <form method="get" action="/hr" class="card filters" data-autofilter>
         <label>Von <input type="date" name="from" value="${filters.from}" required></label>
         <label>Bis <input type="date" name="to" value="${filters.to}" required></label>
         <label>Mitarbeiter
@@ -372,19 +393,22 @@ function hrTripsPage({ user, filters, users, trips, totals, rate, limited }) {
             ${users.map((u) => html`<option value="${u.id}" ${String(u.id) === String(filters.userId) ? 'selected' : ''}>${u.name}${u.active ? '' : ' (inaktiv)'}</option>`)}
           </select>
         </label>
-        <div class="filter-actions">
-          <button class="btn">Anzeigen</button>
-          <a class="btn primary" href="/hr/export.xlsx?${qs.toString()}">${icon('download')} Excel-Export</a>
-          <a class="btn" href="/hr/belege.zip?${qs.toString()}">${icon('clip')} Belege (ZIP)</a>
-        </div>
         <div class="quick">
-          Schnellauswahl:
-          ${filters.presets.map((p) => html`<a href="/hr?${new URLSearchParams({ from: p.from, to: p.to, ...(filters.userId ? { user: filters.userId } : {}) })}">${p.label}</a>`)}
+          ${filters.presets.map((p) => html`<a class="${p.from === filters.from && p.to === filters.to ? 'on' : ''}" href="/hr?${new URLSearchParams({ from: p.from, to: p.to, ...keep })}">${p.label}</a>`)}
+        </div>
+        <div class="filter-actions">
+          <button class="btn" data-apply>Anzeigen</button>
+          <button class="btn primary" formaction="/hr/export.xlsx">${icon('download')} Excel-Export</button>
+          <button class="btn" formaction="/hr/belege.zip">${icon('clip')} Belege (ZIP)</button>
         </div>
       </form>
+      <p class="filterline">
+        <b>${fmtDate(filters.from)} – ${fmtDate(filters.to)}</b> · ${selUser ? selUser.name : 'alle Mitarbeiter'}
+        ${selUser ? html` · <a href="/hr?${new URLSearchParams({ from: filters.from, to: filters.to })}">alle anzeigen</a>` : ''}
+      </p>
       ${totalsCard(totals, rate)}
       ${limited ? html`<p class="muted small">Es werden die ersten ${trips.length} Fahrten angezeigt – der Excel-Export enthält alle.</p>` : ''}
-      ${trips.length === 0 ? html`<div class="card empty"><p>Keine Fahrten im gewählten Zeitraum.</p></div>` : html`
+      ${trips.length === 0 ? html`<div class="card empty"><p>Keine Fahrten für diese Auswahl.</p></div>` : html`
       <div class="table-wrap card">
         <table>
           <thead><tr>
@@ -393,7 +417,7 @@ function hrTripsPage({ user, filters, users, trips, totals, rate, limited }) {
           </tr></thead>
           <tbody>
             ${trips.map((t) => html`<tr>
-              <td class="nowrap">${fmtDate(t.date)}</td>
+              <td class="nowrap">${fmtDate(t.date)}${lockedMonths.has(t.date.slice(0, 7)) ? html` <span class="lk" title="Monat abgerechnet">${icon('lock')}</span>` : ''}</td>
               <td>${t.user_name}</td>
               <td>${t.start_place}</td>
               <td>${t.destination}${t.round_trip ? html` <span class="muted small nowrap">(hin &amp; zurück)</span>` : ''}</td>
@@ -402,7 +426,7 @@ function hrTripsPage({ user, filters, users, trips, totals, rate, limited }) {
               <td class="r nowrap">${t.toll_cents ? fmtEur(t.toll_cents) : '–'}</td>
               <td class="r nowrap">${t.parking_cents ? fmtEur(t.parking_cents) : '–'}</td>
               <td class="r nowrap" title="${t.other_note}">${t.other_cents ? fmtEur(t.other_cents) : '–'}</td>
-              <td class="r nowrap"><strong>${fmtEur(Math.round(t.km * rate * 100) + t.toll_cents + t.parking_cents + t.other_cents)}</strong></td>
+              <td class="r nowrap"><strong>${fmtEur(Math.round(t.km * t.km_rate * 100) + t.toll_cents + t.parking_cents + t.other_cents)}</strong></td>
               <td class="nowrap">${(t.receipt_ids || []).map((id, i) => html`<a class="clip" href="/belege/${id}" target="_blank" rel="noopener">${icon('clip')}${i + 1}</a> `)}</td>
             </tr>`)}
           </tbody>
@@ -495,7 +519,7 @@ function hrSettingsPage({ user, csrf, rate, msg, error, registration, storage })
         ${csrfField(csrf)}
         <label>Kilometerpauschale
           <div class="suffix"><input name="km_rate" value="${rate.toFixed(2).replace('.', ',')}" inputmode="decimal" required><span>€/km</span></div>
-          <small class="muted">Wird für die Berechnung der Fahrtkosten in Übersicht und Excel-Export verwendet (gilt für alle Fahrten).</small>
+          <small class="muted">Gilt für alle ab jetzt eingetragenen Fahrten. Bereits erfasste Fahrten behalten den Satz, der beim Eintragen galt.</small>
         </label>
         <button class="btn primary">Speichern</button>
       </form>
@@ -514,7 +538,41 @@ function hrSettingsPage({ user, csrf, rate, msg, error, registration, storage })
   });
 }
 
+// ---------- HR: Monatsabschluss ----------
+function hrMonthsPage({ user, csrf, months, current, msg }) {
+  return layout({
+    title: 'HR – Abrechnung',
+    user,
+    active: 'hr',
+    wide: true,
+    body: html`
+      ${hrTabs('months')}
+      <h1>Abrechnung</h1>
+      ${flash(msg)}
+      <p class="muted">Schließe einen Monat ab, sobald er abgerechnet ist. Danach können Mitarbeiter darin keine Fahrten mehr eintragen, ändern oder löschen. Du kannst einen Monat jederzeit wieder öffnen.</p>
+      <ul class="months">
+        ${months.map(({ month, stats, lock }) => html`
+          <li class="${lock ? 'is-locked' : ''}">
+            <div class="m-info">
+              <span><strong>${monthLabel(month)}</strong>${month === current ? html` <span class="badge grey">laufend</span>` : ''}</span>
+              <span class="muted small">${stats.count} ${stats.count === 1 ? 'Fahrt' : 'Fahrten'} · ${fmtEur(stats.km_cents + stats.toll + stats.parking + stats.other)}</span>
+              <span class="m-state small">${lock
+                ? html`${icon('lock')} Abgeschlossen am ${fmtDate(lock.locked_at.slice(0, 10))}${lock.locked_by ? ` von ${lock.locked_by}` : ''}`
+                : html`Offen`}</span>
+            </div>
+            <form method="post" action="/hr/months/${month}/${lock ? 'unlock' : 'lock'}"
+              data-confirm="${lock ? `${monthLabel(month)} wieder öffnen? Mitarbeiter können die Fahrten dann wieder ändern.` : `${monthLabel(month)} abschließen? Mitarbeiter können die Fahrten danach nicht mehr ändern.`}">
+              ${csrfField(csrf)}
+              ${lock
+                ? html`<button class="btn">${icon('unlock')} Wieder öffnen</button>`
+                : html`<button class="btn primary">${icon('lock')} Abschließen</button>`}
+            </form>
+          </li>`)}
+      </ul>`,
+  });
+}
+
 module.exports = {
   loginPage, setupPage, registerPage, tripsPage, tripFormPage, accountPage,
-  hrTripsPage, hrUsersPage, hrSettingsPage,
+  hrTripsPage, hrUsersPage, hrSettingsPage, hrMonthsPage,
 };

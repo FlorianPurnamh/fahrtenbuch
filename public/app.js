@@ -115,3 +115,21 @@ function updateRoundTrip(form) {
 document.addEventListener('input', (e) => { if (e.target.matches('[data-km]')) updateRoundTrip(e.target.form); });
 document.addEventListener('change', (e) => { if (e.target.matches('[data-round-trip]')) updateRoundTrip(e.target.form); });
 document.querySelectorAll('form').forEach(updateRoundTrip);
+
+// HR: Zeitraum und Mitarbeiter wirken sofort als Filter für die Liste darunter
+document.querySelectorAll('form[data-autofilter]').forEach((form) => {
+  const apply = form.querySelector('[data-apply]');
+  if (apply) apply.hidden = true;
+  let timer;
+  const go = () => {
+    if (!form.checkValidity()) return;
+    document.body.classList.add('busy');
+    form.submit(); // nutzt immer action="/hr", nicht die Export-Knöpfe
+  };
+  form.addEventListener('change', (e) => {
+    clearTimeout(timer);
+    // Beim Datum kurz warten, falls noch getippt bzw. am Rad gedreht wird
+    if (e.target.type === 'date') timer = setTimeout(go, 900); else go();
+  });
+});
+window.addEventListener('pageshow', () => document.body.classList.remove('busy'));

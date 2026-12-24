@@ -68,6 +68,19 @@ if (!db.prepare('PRAGMA table_info(trips)').all().some((c) => c.name === 'round_
   db.exec('ALTER TABLE trips ADD COLUMN round_trip INTEGER NOT NULL DEFAULT 0');
 }
 
+// Migration: Kilometersatz pro Fahrt (bleibt bei späteren Änderungen der Pauschale erhalten)
+if (!db.prepare('PRAGMA table_info(trips)').all().some((c) => c.name === 'km_rate')) {
+  db.exec('ALTER TABLE trips ADD COLUMN km_rate REAL');
+  db.prepare('UPDATE trips SET km_rate = ?').run(getKmRate());
+}
+
+// Abgerechnete (gesperrte) Monate, Format YYYY-MM
+db.exec(`CREATE TABLE IF NOT EXISTS locked_months (
+  month     TEXT PRIMARY KEY,
+  locked_at TEXT NOT NULL DEFAULT (datetime('now')),
+  locked_by TEXT NOT NULL DEFAULT ''
+)`);
+
 function getSetting(key) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
   return row ? row.value : null;
