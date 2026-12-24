@@ -5,6 +5,16 @@ const {
 
 const APP_NAME = process.env.APP_NAME || 'Fahrtenbuch';
 
+// Versionskennung für CSS/JS: ändert sich mit dem Dateiinhalt, damit Handys
+// nach einem Update nicht die alte, zwischengespeicherte Datei verwenden.
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const assetVersion = (file) => crypto.createHash('sha1')
+  .update(fs.readFileSync(path.join(__dirname, '..', 'public', file))).digest('hex').slice(0, 10);
+const CSS_URL = `/style.css?v=${assetVersion('style.css')}`;
+const JS_URL = `/app.js?v=${assetVersion('app.js')}`;
+
 // schlichte Strich-Symbole (SVG), passen sich der Textfarbe an
 const ICONS = {
   list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
@@ -55,8 +65,8 @@ function layout({ title, user, active, body, wide = false }) {
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="stylesheet" href="/style.css">
-  <script src="/app.js" defer></script>
+  <link rel="stylesheet" href="${CSS_URL}">
+  <script src="${JS_URL}" defer></script>
 </head>
 <body class="${user ? 'with-nav' : ''} ${wide ? 'wide' : ''}">
   ${user ? html`<header class="topbar"><a class="brand" href="/"><img src="/logo.png" alt="purnamh"><span>${APP_NAME}</span></a><span class="who">${user.name}</span></header>` : ''}
