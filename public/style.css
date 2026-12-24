@@ -311,3 +311,26 @@ body.grouped .locknote { background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.04)
 .lk svg.i { width: 14px; height: 14px; vertical-align: -2px; color: var(--muted); }
 body.busy .summary, body.busy .table-wrap, body.busy .filterline { opacity: .45; transition: opacity .2s; }
 fieldset.plain:disabled input::placeholder { color: transparent; }
+
+/* ---------- HR-Bereich im iOS-Stil ---------- */
+body.grouped h1 { font-size: 2.1rem; letter-spacing: -.02em; }
+body.grouped .subtabs { display: flex; width: fit-content; max-width: 100%; gap: 2px; padding: 3px; background: #e4e4e4; border: 0; border-radius: 12px; margin-bottom: 22px; }
+body.grouped .subtabs a { padding: 8px 14px; border: 0; margin: 0; border-radius: 9px; color: #555; font-size: .92rem; }
+body.grouped .subtabs a.on { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+body.grouped .card, body.grouped .months, body.grouped .summary { background: #fff; border: 0; border-radius: 16px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+body.grouped .summary { padding: 4px 18px; margin: 0 0 16px; }
+body.grouped .sum-parts { border-top-color: #eee; }
+body.grouped .sum-parts div + div { border-left-color: #eee; }
+body.grouped .months li + li { border-top-color: #eee; }
+body.grouped th { background: #fff; border-bottom: 1px solid #e6e6e6; color: #8e8e8e; }
+body.grouped td { border-bottom-color: #efefef; }
+body.grouped tbody tr:last-child td { border-bottom: 0; }
+body.grouped tbody tr:hover { background: #f7f7f7; }
+body.grouped .badge.grey { background: #f0f0f0; border-color: transparent; }
+body.grouped > main > p.muted { max-width: 760px; }
+@media (max-width: 600px) {
+  body.grouped .subtabs { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  body.grouped .subtabs a { text-align: center; }
+}
+.filter-actions .btn { white-space: nowrap; }
+@media (max-width: 600px) { .filter-actions .btn { flex-basis: 100%; } }

@@ -381,6 +381,7 @@ function hrTripsPage({ user, filters, users, trips, totals, rate, limited, locke
     user,
     active: 'hr',
     wide: true,
+    page: 'grouped',
     body: html`
       ${hrTabs('trips')}
       <h1>Alle Fahrten</h1>
@@ -441,6 +442,7 @@ function hrUsersPage({ user, csrf, users, msg, error, values = {} }) {
     user,
     active: 'hr',
     wide: true,
+    page: 'grouped',
     body: html`
       ${hrTabs('users')}
       <h1>Mitarbeiter</h1>
@@ -511,6 +513,7 @@ function hrSettingsPage({ user, csrf, rate, msg, error, registration, storage })
     user,
     active: 'hr',
     wide: true,
+    page: 'grouped',
     body: html`
       ${hrTabs('settings')}
       <h1>Einstellungen</h1>
@@ -545,6 +548,7 @@ function hrMonthsPage({ user, csrf, months, current, msg }) {
     user,
     active: 'hr',
     wide: true,
+    page: 'grouped',
     body: html`
       ${hrTabs('months')}
       <h1>Abrechnung</h1>
